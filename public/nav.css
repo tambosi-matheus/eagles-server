@@ -1,0 +1,84 @@
+/* Shared mobile-first topbar & bottom tab navigation for Eagles Run Club web views */
+.topbar {
+  min-height: 54px;
+  padding: max(8px, env(safe-area-inset-top)) 12px 8px;
+}
+
+.topbar-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.topbar-title span:first-of-type {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.icon-btn {
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 10px;
+  touch-action: manipulation;
+}
+
+/* Mobile-first: pin primary navigation to bottom thumb zone (< 768px) */
+@media (max-width: 767px) {
+  .topbar-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1200;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    background: rgba(14, 14, 14, 0.96);
+    backdrop-filter: blur(12px);
+    border-top: 1px solid #262626;
+  }
+
+  .topbar-nav .icon-btn {
+    min-height: 44px;
+    width: 100%;
+    border-radius: 10px;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.3px;
+    background: transparent;
+    border-color: transparent;
+    color: #a3a3a3;
+  }
+
+  .topbar-nav .icon-btn.active {
+    background: #ff4d00;
+    border-color: #ff4d00;
+    color: #0a0a0a;
+  }
+}
+
+/* Prevent iOS Safari auto-zoom on form controls */
+@media (max-width: 767px) {
+  input[type='text'],
+  input[type='password'],
+  input[type='search'],
+  select {
+    font-size: 16px;
+  }
+}

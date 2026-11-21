@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
     <meta name="theme-color" content="#0A0A0A" />
     <link rel="manifest" href="/manifest.json" />
@@ -18,6 +18,7 @@
       crossorigin=""
     />
     <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/nav.css" />
   </head>
   <body>
     <header class="topbar">
@@ -33,11 +34,14 @@
           <a href="/devices" class="icon-btn">Devices</a>
           <a href="/auth" class="icon-btn">Auth</a>
         </nav>
-        <button id="btn-fit" class="icon-btn" title="Fit entire route">Fit</button>
-        <button id="btn-raw" class="icon-btn" title="Show actual GPS positions">GPS Dots: Off</button>
         <button id="btn-logout" class="icon-btn" type="button">Sign Out</button>
       </div>
     </header>
+
+    <div class="map-floating-actions">
+      <button id="btn-fit" class="icon-btn" title="Fit entire route">Fit</button>
+      <button id="btn-raw" class="icon-btn" title="Show actual GPS positions">GPS Dots: Off</button>
+    </div>
 
     <main id="map"></main>
 

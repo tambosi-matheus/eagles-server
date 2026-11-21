@@ -105,11 +105,18 @@ body {
 }
 
 .container {
-  max-width: 640px;
+  max-width: 680px;
   margin: 0 auto;
-  padding: 16px;
+  padding: 14px 12px calc(82px + env(safe-area-inset-bottom));
   display: grid;
-  gap: 14px;
+  gap: 12px;
+}
+
+@media (min-width: 768px) {
+  .container {
+    padding: 20px 16px 32px;
+    gap: 14px;
+  }
 }
 
 .warning-banner {
@@ -234,6 +241,22 @@ body {
 .summary-actions {
   display: flex;
   gap: 8px;
+  width: 100%;
+}
+
+.summary-actions .btn {
+  flex: 1;
+  min-height: 42px;
+}
+
+@media (min-width: 520px) {
+  .summary-actions {
+    width: auto;
+  }
+  .summary-actions .btn {
+    flex: initial;
+    min-height: 36px;
+  }
 }
 
 .btn {
@@ -379,6 +402,7 @@ body {
 .device-rate-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 6px;
   font-size: 12px;
@@ -389,9 +413,11 @@ body {
   background: var(--bg);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 3px 6px;
-  font-size: 12px;
+  border-radius: 8px;
+  padding: 6px 8px;
+  min-height: 34px;
+  max-width: 100%;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
