@@ -33,10 +33,86 @@ function verifyPassword(password, stored) {
  * Every user (admin or normal runner) can register X devices and manage their shown names.
  */
 export class UserManager {
-  constructor({ storeFile }) {
+  constructor({ storeFile, db = null }) {
     this.storeFile = storeFile;
+    this.db = db;
     this.users = new Map(); // userId -> user record
-    this._load();
+    if (!this.db?.enabled) {
+      this._load();
+    }
+  }
+
+  async init() {
+    if (!this.db?.enabled) return;
+    const { rows: userRows } = await this.db.query(
+      'SELECT id, username, display_name, role, password_hash, created_at FROM users'
+    );
+    const { rows: devRows } = await this.db.query(
+      'SELECT device_id, user_id, label, shown_name, bib, color, created_at FROM user_devices ORDER BY created_at ASC'
+    );
+    this.users.clear();
+    for (const r of userRows) {
+      this.users.set(r.id, {
+        id: r.id,
+        username: r.username,
+        email: r.username,
+        displayName: r.display_name,
+        role: r.role,
+        active: true,
+        passwordHash: r.password_hash,
+        devices: [],
+        createdAt: Number(r.created_at),
+      });
+    }
+    for (const d of devRows) {
+      const owner = this.users.get(d.user_id);
+      if (owner) {
+        owner.devices.push({
+          deviceId: d.device_id,
+          label: d.label,
+          shownName: d.shown_name,
+          bib: d.bib || '',
+          color: d.color || '#ff4d00',
+          createdAt: Number(d.created_at),
+        });
+      }
+    }
+  }
+
+  _persistUser(u) {
+    if (this.db?.enabled) {
+      this.db.persist(
+        'users.upsert',
+        `INSERT INTO users (id, username, display_name, role, password_hash, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (id) DO UPDATE SET
+           username = EXCLUDED.username,
+           display_name = EXCLUDED.display_name,
+           role = EXCLUDED.role,
+           password_hash = EXCLUDED.password_hash`,
+        [u.id, u.username, u.displayName, u.role, u.passwordHash || null, u.createdAt]
+      );
+    } else {
+      this._save();
+    }
+  }
+
+  _persistDevice(userId, d) {
+    if (this.db?.enabled) {
+      this.db.persist(
+        'user_devices.upsert',
+        `INSERT INTO user_devices (device_id, user_id, label, shown_name, bib, color, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (device_id) DO UPDATE SET
+           label = EXCLUDED.label,
+           shown_name = EXCLUDED.shown_name,
+           bib = EXCLUDED.bib,
+           color = EXCLUDED.color`,
+        [d.deviceId, userId, d.label, d.shownName, d.bib || '', d.color, d.createdAt]
+      );
+    } else {
+      this._save();
+    }
   }
 
   _load() {
@@ -120,7 +196,7 @@ export class UserManager {
         createdAt: Date.now(),
       };
       this.users.set(id, existing);
-      this._save();
+      this._persistUser(existing);
     }
     return this._toPublicUser(existing);
   }
@@ -151,7 +227,7 @@ export class UserManager {
       createdAt: Date.now(),
     };
     this.users.set(id, user);
-    this._save();
+    this._persistUser(user);
     return this._toPublicUser(user);
   }
 
@@ -170,7 +246,7 @@ export class UserManager {
       throw new Error('Cannot deactivate an admin user.');
     }
     user.active = Boolean(active);
-    this._save();
+    this._persistUser(user);
     return this._toPublicUser(user);
   }
 
@@ -185,7 +261,7 @@ export class UserManager {
     if (birthDate !== undefined) {
       user.birthDate = String(birthDate || '').trim().slice(0, 20);
     }
-    this._save();
+    this._persistUser(user);
     return this._toPublicUser(user);
   }
 
@@ -206,7 +282,7 @@ export class UserManager {
       existing.shownName = cleanShown || existing.shownName;
       existing.bib = String(bib || '').trim().slice(0, 16);
       if (color) existing.color = String(color).trim();
-      this._save();
+      this._persistDevice(userId, existing);
       return { ...existing };
     }
 
@@ -222,7 +298,7 @@ export class UserManager {
       createdAt: Date.now(),
     };
     user.devices.push(device);
-    this._save();
+    this._persistDevice(userId, device);
     return { ...device };
   }
 
@@ -244,7 +320,7 @@ export class UserManager {
     if (color !== undefined && String(color).trim()) {
       device.color = String(color).trim();
     }
-    this._save();
+    this._persistDevice(userId, device);
     return { ...device };
   }
 
@@ -254,7 +330,14 @@ export class UserManager {
     const before = user.devices.length;
     user.devices = user.devices.filter((d) => d.deviceId !== deviceId);
     if (user.devices.length !== before) {
-      this._save();
+      if (this.db?.enabled) {
+        this.db.persist('user_devices.delete', 'DELETE FROM user_devices WHERE device_id = $1 AND user_id = $2', [
+          deviceId,
+          userId,
+        ]);
+      } else {
+        this._save();
+      }
       return true;
     }
     return false;

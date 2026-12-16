@@ -1,0 +1,96 @@
+import pg from 'pg';
+import { createLogger } from './logger.js';
+
+const { Pool } = pg;
+const log = createLogger('db');
+
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  username TEXT UNIQUE NOT NULL,
+  display_name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'user',
+  password_hash TEXT,
+  created_at BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_devices (
+  device_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  shown_name TEXT NOT NULL,
+  bib TEXT NOT NULL DEFAULT '',
+  color TEXT NOT NULL DEFAULT '#ff4d00',
+  created_at BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  date TEXT NOT NULL DEFAULT '',
+  city TEXT NOT NULL DEFAULT '',
+  distance_label TEXT NOT NULL DEFAULT '',
+  map_id TEXT NOT NULL,
+  invite_code TEXT UNIQUE NOT NULL,
+  banner_active BOOLEAN NOT NULL DEFAULT TRUE,
+  status TEXT NOT NULL DEFAULT 'live',
+  is_active BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS run_subscriptions (
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  shown_name TEXT NOT NULL,
+  bib TEXT NOT NULL DEFAULT '',
+  color TEXT NOT NULL DEFAULT '#ff4d00',
+  device_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  subscribed_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  PRIMARY KEY (run_id, user_id)
+);
+`;
+
+export class Database {
+  constructor(connectionString) {
+    this.connectionString = connectionString || '';
+    this.pool = this.connectionString
+      ? new Pool({ connectionString: this.connectionString, max: 10 })
+      : null;
+    this.ready = false;
+  }
+
+  get enabled() {
+    return Boolean(this.pool);
+  }
+
+  async init() {
+    if (!this.pool) return false;
+    await this.pool.query(SCHEMA_SQL);
+    this.ready = true;
+    log.info(null, 'PostgreSQL connected and schema verified');
+    return true;
+  }
+
+  query(text, params = []) {
+    if (!this.pool) throw new Error('Database not configured');
+    return this.pool.query(text, params);
+  }
+
+  /**
+   * Fire-and-forget write helper for write-through caches with structured error logging.
+   */
+  persist(label, text, params = []) {
+    if (!this.pool) return;
+    this.pool.query(text, params).catch((err) => {
+      log.error(label, 'PostgreSQL write failed', { error: err.message });
+    });
+  }
+
+  async close() {
+    if (this.pool) {
+      await this.pool.end();
+      this.ready = false;
+    }
+  }
+}

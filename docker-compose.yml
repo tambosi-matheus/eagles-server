@@ -1,11 +1,33 @@
 services:
+  eagles-db:
+    image: postgres:17-alpine
+    container_name: eagles-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: eagles
+      POSTGRES_USER: eagles
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-eagles-change-me}
+    volumes:
+      - eagles_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eagles -d eagles"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - eagles_internal
+
   eagles-server:
     build: .
     container_name: eagles-server
     restart: unless-stopped
+    depends_on:
+      eagles-db:
+        condition: service_healthy
     environment:
       PORT: 3000
       HOST: 0.0.0.0
+      DATABASE_URL: postgresql://eagles:${POSTGRES_PASSWORD:-eagles-change-me}@eagles-db:5432/eagles
       INGEST_API_KEY: ${INGEST_API_KEY:-}
       APP_API_TOKEN: ${APP_API_TOKEN:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
@@ -15,7 +37,7 @@ services:
       MAPS_DIR: ${MAPS_DIR:-/app/maps}
       WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-}
       WEBAUTHN_ORIGIN: ${WEBAUTHN_ORIGIN:-}
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://eaglesrunclub.com,https://www.eaglesrunclub.com,https://eagles.boomhut.dev}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://eaglesraceclub.com,https://www.eaglesraceclub.com,https://admin.eaglesraceclub.com,https://eaglesrunclub.com,https://www.eaglesrunclub.com,https://eagles.boomhut.dev}
       ROUTE_FILE: ${ROUTE_FILE:-/app/data/curitiba-route.json}
       SMTP_HOST: ${SMTP_HOST:-smtp.hostinger.com}
       SMTP_PORT: ${SMTP_PORT:-465}
@@ -26,11 +48,18 @@ services:
       - ./data:/app/data:ro
       - ./auth:/app/auth
       - ./maps:/app/maps
+      - ./state:/app/state
     expose:
       - "3000"
     networks:
       - boomhut_ingress
+      - eagles_internal
+
+volumes:
+  eagles_pgdata:
 
 networks:
+  eagles_internal:
+    driver: bridge
   boomhut_ingress:
     external: true

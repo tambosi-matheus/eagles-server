@@ -3,6 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Database } from './db.js';
 import { MapManager } from './maps.js';
 import { InviteManager, sendInviteEmail } from './invites.js';
 import { PasskeyManager } from './passkeys.js';
@@ -36,6 +37,7 @@ const ROUTE_FILE =
   process.env.ROUTE_FILE || path.resolve(__dirname, '../data/curitiba-route.json');
 const PUBLIC_DIR = path.resolve(__dirname, '../public');
 const STATE_DIR = process.env.STATE_DIR || path.resolve(__dirname, '../state');
+const DATABASE_URL = process.env.DATABASE_URL || '';
 const API_KEY = process.env.INGEST_API_KEY || '';
 const APP_API_TOKEN = process.env.APP_API_TOKEN || '';
 const ADMIN_PASSWORD =
@@ -81,6 +83,7 @@ const SEED_ROUTE_FILES = [
   path.resolve(__dirname, '../data/maratona-curitiba-42k.json'),
 ];
 
+const db = new Database(DATABASE_URL);
 const mapManager = new MapManager({
   mapsDir: MAPS_DIR,
   defaultRouteFile: ROUTE_FILE,
@@ -88,10 +91,12 @@ const mapManager = new MapManager({
 });
 const userManager = new UserManager({
   storeFile: path.join(STATE_DIR, 'users.json'),
+  db,
 });
 const runManager = new RunManager({
   storeFile: path.join(STATE_DIR, 'runs.json'),
   mapManager,
+  db,
 });
 const trainingManager = new TrainingManager({
   storeFile: path.join(STATE_DIR, 'trainings.json'),
@@ -596,6 +601,7 @@ const server = http.createServer(async (req, res) => {
       openMapCount: mapManager.getOpenMaps().length,
       runnerCount: store.runners.size,
       runCount: runManager.runs.size,
+      database: db.ready ? 'postgresql' : 'json',
       routeSession: store.getRouteSession(),
     });
   }
@@ -1147,16 +1153,34 @@ const server = http.createServer(async (req, res) => {
   res.end('Method Not Allowed');
 });
 
-server.listen(PORT, HOST, () => {
-  const primary = mapManager.getPrimaryMap();
-  log.info(null, 'Server listening', { host: HOST, port: PORT, devOpenAuth: DEV_OPEN_AUTH });
-  log.info(null, 'Loaded primary route', {
-    route: primary.name,
-    totalKm: (primary.totalMeters / 1000).toFixed(2),
-    waypoints: primary.points.length,
-    runs: runManager.runs.size,
-  });
-  if (DEV_OPEN_AUTH) {
-    log.warn(null, 'DEV_OPEN_AUTH is enabled (local development only — auto-signed in as ADM)');
+async function start() {
+  if (db.enabled) {
+    await db.init();
+    await userManager.init();
+    await runManager.init();
   }
+
+  server.listen(PORT, HOST, () => {
+    const primary = mapManager.getPrimaryMap();
+    log.info(null, 'Server listening', {
+      host: HOST,
+      port: PORT,
+      devOpenAuth: DEV_OPEN_AUTH,
+      database: db.ready ? 'postgresql' : 'json',
+    });
+    log.info(null, 'Loaded primary route', {
+      route: primary.name,
+      totalKm: (primary.totalMeters / 1000).toFixed(2),
+      waypoints: primary.points.length,
+      runs: runManager.runs.size,
+    });
+    if (DEV_OPEN_AUTH) {
+      log.warn(null, 'DEV_OPEN_AUTH is enabled (local development only — auto-signed in as ADM)');
+    }
+  });
+}
+
+start().catch((err) => {
+  log.error(null, 'Fatal startup error', { error: err.message });
+  process.exit(1);
 });

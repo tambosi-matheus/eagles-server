@@ -16,13 +16,93 @@ function makeInviteCode(name = 'RUN') {
  * in-app banner visibility, and user subscriptions (which devices + shown name).
  */
 export class RunManager {
-  constructor({ storeFile, mapManager }) {
+  constructor({ storeFile, mapManager, db = null }) {
     this.storeFile = storeFile;
     this.mapManager = mapManager;
+    this.db = db;
     this.runs = new Map(); // runId -> run
     this.activeRunId = null;
-    this._load();
+    if (!this.db?.enabled) {
+      this._load();
+      this._ensureDefaultRun();
+    }
+  }
+
+  async init() {
+    if (!this.db?.enabled) return;
+    const { rows: runRows } = await this.db.query(
+      'SELECT id, name, date, city, distance_label, map_id, invite_code, banner_active, status, is_active, created_at FROM runs ORDER BY created_at ASC'
+    );
+    const { rows: subRows } = await this.db.query(
+      'SELECT run_id, user_id, shown_name, bib, color, device_ids, subscribed_at, updated_at FROM run_subscriptions'
+    );
+    this.runs.clear();
+    this.activeRunId = null;
+    for (const r of runRows) {
+      this.runs.set(r.id, {
+        id: r.id,
+        name: r.name,
+        date: r.date || '',
+        city: r.city || '',
+        distanceLabel: r.distance_label || '',
+        mapId: r.map_id,
+        inviteCode: r.invite_code,
+        bannerActive: Boolean(r.banner_active),
+        status: r.status || 'live',
+        createdAt: Number(r.created_at),
+        subscriptions: {},
+      });
+      if (r.is_active) this.activeRunId = r.id;
+    }
+    for (const s of subRows) {
+      const run = this.runs.get(s.run_id);
+      if (run) {
+        run.subscriptions[s.user_id] = {
+          userId: s.user_id,
+          shownName: s.shown_name,
+          bib: s.bib || '',
+          color: s.color || '#ff4d00',
+          deviceIds: Array.isArray(s.device_ids) ? s.device_ids : [],
+          subscribedAt: Number(s.subscribed_at),
+          updatedAt: Number(s.updated_at),
+        };
+      }
+    }
     this._ensureDefaultRun();
+  }
+
+  _persistRun(run) {
+    if (this.db?.enabled) {
+      this.db.persist(
+        'runs.upsert',
+        `INSERT INTO runs (id, name, date, city, distance_label, map_id, invite_code, banner_active, status, is_active, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         ON CONFLICT (id) DO UPDATE SET
+           name = EXCLUDED.name,
+           date = EXCLUDED.date,
+           city = EXCLUDED.city,
+           distance_label = EXCLUDED.distance_label,
+           map_id = EXCLUDED.map_id,
+           banner_active = EXCLUDED.banner_active,
+           status = EXCLUDED.status,
+           is_active = EXCLUDED.is_active`,
+        [
+          run.id,
+          run.name,
+          run.date || '',
+          run.city || '',
+          run.distanceLabel || '',
+          run.mapId,
+          run.inviteCode,
+          Boolean(run.bannerActive),
+          run.status || 'live',
+          run.id === this.activeRunId,
+          run.createdAt,
+        ]
+      );
+    } else {
+      this._save();
+    }
   }
 
   _load() {
@@ -88,7 +168,7 @@ export class RunManager {
       subscriptions: {},
     });
     this.activeRunId = id;
-    this._save();
+    this._persistRun(this.runs.get(id));
   }
 
   _formatRun(run, currentUserId = null) {
@@ -163,7 +243,10 @@ export class RunManager {
     this.runs.set(id, run);
     this.activeRunId = id;
     this.mapManager.setPrimaryMap(resolvedMapId);
-    this._save();
+    if (this.db?.enabled) {
+      this.db.persist('runs.clearActive', 'UPDATE runs SET is_active = FALSE');
+    }
+    this._persistRun(run);
     return this._formatRun(run);
   }
 
@@ -174,7 +257,11 @@ export class RunManager {
     if (run.mapId && this.mapManager?.maps?.has(run.mapId)) {
       this.mapManager.setPrimaryMap(run.mapId);
     }
-    this._save();
+    if (this.db?.enabled) {
+      this.db.persist('runs.setActive', 'UPDATE runs SET is_active = (id = $1)', [runId]);
+    } else {
+      this._save();
+    }
     return this._formatRun(run);
   }
 
@@ -182,7 +269,7 @@ export class RunManager {
     const run = this.runs.get(runId);
     if (!run) throw new Error('Run not found.');
     run.bannerActive = Boolean(bannerActive);
-    this._save();
+    this._persistRun(run);
     return this._formatRun(run);
   }
 
@@ -193,7 +280,14 @@ export class RunManager {
     if (this.activeRunId === runId) {
       this.activeRunId = this.runs.keys().next().value;
     }
-    this._save();
+    if (this.db?.enabled) {
+      this.db.persist('runs.delete', 'DELETE FROM runs WHERE id = $1', [runId]);
+      if (this.activeRunId) {
+        this.db.persist('runs.setActive', 'UPDATE runs SET is_active = (id = $1)', [this.activeRunId]);
+      }
+    } else {
+      this._save();
+    }
     return true;
   }
 
@@ -231,7 +325,32 @@ export class RunManager {
       }
     }
 
-    this._save();
+    const sub = run.subscriptions[userId];
+    if (this.db?.enabled) {
+      this.db.persist(
+        'run_subscriptions.upsert',
+        `INSERT INTO run_subscriptions (run_id, user_id, shown_name, bib, color, device_ids, subscribed_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
+         ON CONFLICT (run_id, user_id) DO UPDATE SET
+           shown_name = EXCLUDED.shown_name,
+           bib = EXCLUDED.bib,
+           color = EXCLUDED.color,
+           device_ids = EXCLUDED.device_ids,
+           updated_at = EXCLUDED.updated_at`,
+        [
+          runId,
+          userId,
+          sub.shownName,
+          sub.bib,
+          sub.color,
+          JSON.stringify(sub.deviceIds),
+          sub.subscribedAt,
+          sub.updatedAt,
+        ]
+      );
+    } else {
+      this._save();
+    }
     return this._formatRun(run, userId);
   }
 
@@ -239,7 +358,15 @@ export class RunManager {
     const run = this.runs.get(runId);
     if (!run) throw new Error('Run not found.');
     delete run.subscriptions[userId];
-    this._save();
+    if (this.db?.enabled) {
+      this.db.persist(
+        'run_subscriptions.delete',
+        'DELETE FROM run_subscriptions WHERE run_id = $1 AND user_id = $2',
+        [runId, userId]
+      );
+    } else {
+      this._save();
+    }
     return this._formatRun(run, userId);
   }
 
