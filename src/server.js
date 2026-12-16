@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MapManager } from './maps.js';
+import { InviteManager, sendInviteEmail } from './invites.js';
 import { PasskeyManager } from './passkeys.js';
 import { RunManager } from './runs.js';
 import { RunnerStore } from './store.js';
+import { TrainingManager } from './trainings.js';
 import { UserManager } from './users.js';
 import { createLogger } from './logger.js';
 import {
@@ -90,6 +92,12 @@ const userManager = new UserManager({
 const runManager = new RunManager({
   storeFile: path.join(STATE_DIR, 'runs.json'),
   mapManager,
+});
+const trainingManager = new TrainingManager({
+  storeFile: path.join(STATE_DIR, 'trainings.json'),
+});
+const inviteManager = new InviteManager({
+  storeFile: path.join(STATE_DIR, 'invites.json'),
 });
 const store = new RunnerStore(mapManager);
 const passkeys = new PasskeyManager({
@@ -306,7 +314,10 @@ const server = http.createServer(async (req, res) => {
     if (!user) return sendJson(req, res, 401, { error: 'Unauthorized' });
     try {
       const body = await readJsonBody(req);
-      const updated = userManager.updateProfile(user.id, { displayName: body.displayName });
+      const updated = userManager.updateProfile(user.id, {
+        displayName: body.displayName,
+        birthDate: body.birthDate,
+      });
       return sendJson(
         req,
         res,
@@ -334,12 +345,14 @@ const server = http.createServer(async (req, res) => {
     }
     try {
       const body = await readJsonBody(req);
+      const invite = inviteManager.validateInvite(body.inviteCode);
       const user = userManager.register({
-        username: body.username,
+        username: invite.email,
         password: body.password,
         displayName: body.displayName,
         role: 'user',
       });
+      inviteManager.markUsed(invite.code, user.id);
       return sendJson(
         req,
         res,
@@ -347,6 +360,51 @@ const server = http.createServer(async (req, res) => {
         { ok: true, user },
         { 'Set-Cookie': issueUserCookie(req, user) }
       );
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  // Invites: validate an invite code (public, used by login/signup flow)
+  if (req.method === 'GET' && url.pathname.startsWith('/api/invites/')) {
+    const code = decodeURIComponent(url.pathname.slice('/api/invites/'.length));
+    try {
+      const invite = inviteManager.validateInvite(code);
+      return sendJson(req, res, 200, { valid: true, code: invite.code, email: invite.email });
+    } catch (err) {
+      return sendJson(req, res, 400, { valid: false, error: err.message });
+    }
+  }
+
+  // Invites: admin list all invites
+  if (req.method === 'GET' && url.pathname === '/api/invites') {
+    if (!isAdminRequest(req)) {
+      return sendJson(req, res, 403, { error: 'Admin access required' });
+    }
+    return sendJson(req, res, 200, { invites: inviteManager.listInvites() });
+  }
+
+  // Invites: admin create and send member invite by email
+  if (req.method === 'POST' && url.pathname === '/api/invites') {
+    if (!isAdminRequest(req)) {
+      return sendJson(req, res, 403, { error: 'Admin access required' });
+    }
+    const admin = getCurrentUser(req);
+    try {
+      const body = await readJsonBody(req);
+      const { invite } = inviteManager.createInvite(body.email, admin?.id || 'admin');
+      const delivery = await sendInviteEmail(invite);
+      log.info('inviteCreated', {
+        email: invite.email,
+        code: invite.code,
+        emailSent: delivery.sent,
+      });
+      return sendJson(req, res, 201, {
+        ok: true,
+        invite,
+        emailSent: delivery.sent,
+        emailNote: delivery.reason || null,
+      });
     } catch (err) {
       return sendJson(req, res, 400, { error: err.message });
     }
@@ -727,6 +785,124 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const run = runManager.unsubscribeUser(body.runId, user.id);
       return sendJson(req, res, 200, { ok: true, run, runs: runManager.listRuns(user.id) });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  // Admin: list all registered users (for assigning/editing training plans & member management)
+  if (req.method === 'GET' && url.pathname === '/api/users') {
+    if (!isAdminRequest(req)) {
+      return sendJson(req, res, 403, { error: 'Admin access required' });
+    }
+    return sendJson(req, res, 200, { users: userManager.listUsers() });
+  }
+
+  // Admin: activate or deactivate a non-admin user
+  if (req.method === 'POST' && url.pathname === '/api/users/status') {
+    if (!isAdminRequest(req)) {
+      return sendJson(req, res, 403, { error: 'Admin access required' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      const updated = userManager.setUserActive(body.userId, body.active);
+      return sendJson(req, res, 200, {
+        ok: true,
+        user: updated,
+        users: userManager.listUsers(),
+      });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  // Trainings: get training plan (own plan for users; optional ?userId= for admins)
+  if (req.method === 'GET' && url.pathname === '/api/trainings') {
+    const user = getCurrentUser(req);
+    if (!user) return sendJson(req, res, 401, { error: 'Unauthorized' });
+    const requestedUserId = url.searchParams.get('userId');
+    const targetUserId =
+      requestedUserId && isAdminRequest(req) ? requestedUserId : user.id;
+    return sendJson(req, res, 200, {
+      plan: trainingManager.getPlan(targetUserId),
+    });
+  }
+
+  // Trainings: admin update plan goal / weekly target for a user
+  if (req.method === 'POST' && url.pathname === '/api/trainings/plan') {
+    if (!isAdminRequest(req)) {
+      return sendJson(req, res, 403, { error: 'Admin access required' });
+    }
+    const current = getCurrentUser(req);
+    try {
+      const body = await readJsonBody(req);
+      const targetUserId = body.userId || current?.id;
+      const plan = trainingManager.upsertPlan(targetUserId, {
+        goal: body.goal,
+        weeklyTargetKm: body.weeklyTargetKm,
+      });
+      return sendJson(req, res, 200, { ok: true, plan });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  // Trainings: admin add or edit a workout in a user's plan
+  if (req.method === 'POST' && url.pathname === '/api/trainings/workout') {
+    if (!isAdminRequest(req)) {
+      return sendJson(req, res, 403, { error: 'Admin access required' });
+    }
+    const current = getCurrentUser(req);
+    try {
+      const body = await readJsonBody(req);
+      const targetUserId = body.userId || current?.id;
+      const result = trainingManager.upsertWorkout(targetUserId, {
+        weekId: body.weekId,
+        weekNumber: body.weekNumber,
+        weekTitle: body.weekTitle,
+        weekStartDate: body.weekStartDate,
+        workout: body.workout,
+      });
+      return sendJson(req, res, 200, { ok: true, ...result });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  // Trainings: admin delete a workout from a user's plan
+  if (req.method === 'POST' && url.pathname === '/api/trainings/workout/delete') {
+    if (!isAdminRequest(req)) {
+      return sendJson(req, res, 403, { error: 'Admin access required' });
+    }
+    const current = getCurrentUser(req);
+    try {
+      const body = await readJsonBody(req);
+      const targetUserId = body.userId || current?.id;
+      const result = trainingManager.deleteWorkout(targetUserId, {
+        weekId: body.weekId,
+        workoutId: body.workoutId,
+      });
+      return sendJson(req, res, 200, { ok: true, ...result });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  // Trainings: mark workout completed/uncompleted (runner for self, or admin for any user)
+  if (req.method === 'POST' && url.pathname === '/api/trainings/workout/complete') {
+    const user = getCurrentUser(req);
+    if (!user) return sendJson(req, res, 401, { error: 'Unauthorized' });
+    try {
+      const body = await readJsonBody(req);
+      const targetUserId =
+        body.userId && isAdminRequest(req) ? body.userId : user.id;
+      const result = trainingManager.toggleWorkoutCompleted(targetUserId, {
+        weekId: body.weekId,
+        workoutId: body.workoutId,
+        completed: body.completed,
+        notes: body.notes,
+      });
+      return sendJson(req, res, 200, { ok: true, ...result });
     } catch (err) {
       return sendJson(req, res, 400, { error: err.message });
     }

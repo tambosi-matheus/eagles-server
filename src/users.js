@@ -3,6 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const DEFAULT_COLORS = ['#ff4d00', '#38bdf8', '#22c55e', '#a855f7', '#f43f5e', '#eab308'];
+const ADMIN_EMAILS = new Set(
+  (process.env.ADMIN_EMAILS || 'tambosi.matheus@gmail.com')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+);
+
+function isAdminEmail(value) {
+  return ADMIN_EMAILS.has(String(value || '').trim().toLowerCase());
+}
 
 function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
   const derived = crypto.scryptSync(password, salt, 64).toString('hex');
@@ -36,8 +46,11 @@ export class UserManager {
       const list = Array.isArray(raw.users) ? raw.users : [];
       for (const u of list) {
         if (u && u.id) {
+          const promoted =
+            isAdminEmail(u.email) || isAdminEmail(u.username) ? 'admin' : u.role;
           this.users.set(u.id, {
             ...u,
+            role: promoted,
             devices: Array.isArray(u.devices) ? u.devices : [],
           });
         }
@@ -62,8 +75,11 @@ export class UserManager {
     return {
       id: u.id,
       username: u.username,
+      email: u.email || u.username,
       displayName: u.displayName,
+      birthDate: u.birthDate || '',
       role: u.role,
+      active: u.active !== false,
       devices: u.devices.map((d) => ({ ...d })),
       createdAt: u.createdAt,
     };
@@ -80,6 +96,12 @@ export class UserManager {
 
   getUser(userId) {
     return this._toPublicUser(this.users.get(userId));
+  }
+
+  listUsers() {
+    return Array.from(this.users.values())
+      .map((u) => this._toPublicUser(u))
+      .sort((a, b) => String(a.displayName || a.username).localeCompare(String(b.displayName || b.username)));
   }
 
   /**
@@ -120,8 +142,10 @@ export class UserManager {
     const user = {
       id,
       username: cleanUser,
+      email: cleanUser,
       displayName: cleanName.slice(0, 60) || cleanUser,
-      role: role === 'admin' ? 'admin' : 'user',
+      role: role === 'admin' || isAdminEmail(cleanUser) ? 'admin' : 'user',
+      active: true,
       passwordHash: hashPassword(String(password)),
       devices: [],
       createdAt: Date.now(),
@@ -134,11 +158,23 @@ export class UserManager {
   authenticate(username, password) {
     const user = this.findByUsername(username);
     if (!user || !user.passwordHash) return null;
+    if (user.active === false) return null;
     if (!verifyPassword(String(password || ''), user.passwordHash)) return null;
     return this._toPublicUser(user);
   }
 
-  updateProfile(userId, { displayName } = {}) {
+  setUserActive(userId, active) {
+    const user = this.users.get(userId);
+    if (!user) throw new Error('User not found.');
+    if (user.role === 'admin' && !active) {
+      throw new Error('Cannot deactivate an admin user.');
+    }
+    user.active = Boolean(active);
+    this._save();
+    return this._toPublicUser(user);
+  }
+
+  updateProfile(userId, { displayName, birthDate } = {}) {
     const user = this.users.get(userId);
     if (!user) throw new Error('User not found.');
     const clean = String(displayName || '').trim();
@@ -146,6 +182,9 @@ export class UserManager {
       throw new Error('Display name must be between 1 and 60 characters.');
     }
     user.displayName = clean;
+    if (birthDate !== undefined) {
+      user.birthDate = String(birthDate || '').trim().slice(0, 20);
+    }
     this._save();
     return this._toPublicUser(user);
   }
