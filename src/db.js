@@ -63,6 +63,16 @@ CREATE TABLE IF NOT EXISTS training_plans (
   updated_at BIGINT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS training_templates (
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  title TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'intervals',
+  description TEXT NOT NULL DEFAULT '',
+  blocks JSONB NOT NULL DEFAULT '[]'::jsonb,
+  updated_at BIGINT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS member_invites (
   code TEXT PRIMARY KEY,
   email TEXT NOT NULL,

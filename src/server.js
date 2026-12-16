@@ -815,6 +815,41 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // Trainings: list reusable Modelos Prontos
+  if (req.method === 'GET' && url.pathname === '/api/trainings/templates') {
+    const user = getCurrentUser(req);
+    if (!user) return sendJson(req, res, 401, { error: 'Unauthorized' });
+    return sendJson(req, res, 200, { templates: trainingManager.listTemplates() });
+  }
+
+  // Trainings: admin create/update Modelo Pronto
+  if (req.method === 'POST' && url.pathname === '/api/trainings/templates') {
+    if (!isAdminRequest(req)) {
+      return sendJson(req, res, 403, { error: 'Admin access required' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      const result = trainingManager.upsertTemplate(body);
+      return sendJson(req, res, 200, { ok: true, ...result });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  // Trainings: admin delete Modelo Pronto
+  if (req.method === 'POST' && url.pathname === '/api/trainings/templates/delete') {
+    if (!isAdminRequest(req)) {
+      return sendJson(req, res, 403, { error: 'Admin access required' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      const result = trainingManager.deleteTemplate(body.id);
+      return sendJson(req, res, 200, { ok: true, ...result });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
   // Full marathon route geometry + all open maps
   if (req.method === 'GET' && url.pathname === '/api/route') {
     if (!canReadAppApi(req, url.pathname)) {

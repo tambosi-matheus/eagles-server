@@ -108,13 +108,95 @@ function normalizeWorkout(input = {}, existing = null) {
  * File-backed per-user training plans (Runna-style weekly & daily workouts).
  * Admins can create/edit plans and workouts for any user; runners can view and mark workouts completed.
  */
+const DEFAULT_TEMPLATES = [
+  {
+    id: 'tpl-1000-500-prog',
+    label: '1000m + 500m Prog.',
+    title: 'Intervalado 1000m + 500m Progressivo',
+    type: 'intervals',
+    description: '',
+    blocks: [
+      { id: 'blk-d1', repeat: 1, steps: [{ id: 'st-d1', kind: 'warmup', amount: "10'" }] },
+      {
+        id: 'blk-d2',
+        repeat: 2,
+        steps: [
+          { id: 'st-d2', kind: 'run', amount: '1000m', paceTarget: '58" / volta' },
+          { id: 'st-d3', kind: 'rest', amount: '250m' },
+        ],
+      },
+      { id: 'blk-d3', repeat: 1, steps: [{ id: 'st-d4', kind: 'rest', amount: "2'" }] },
+      {
+        id: 'blk-d4',
+        repeat: 4,
+        steps: [
+          { id: 'st-d5', kind: 'run', amount: '500m', paceTarget: '55" a 52" / volta' },
+          { id: 'st-d6', kind: 'rest', amount: "1'" },
+        ],
+      },
+      { id: 'blk-d5', repeat: 1, steps: [{ id: 'st-d7', kind: 'cooldown', amount: "10'" }] },
+    ],
+  },
+  {
+    id: 'tpl-2km-8x300',
+    label: '2km + 8x300m',
+    title: 'Ritmo 2km + 8x300m Forte',
+    type: 'intervals',
+    description: '',
+    blocks: [
+      { id: 'blk-e1', repeat: 1, steps: [{ id: 'st-e1', kind: 'warmup', amount: "10'" }] },
+      {
+        id: 'blk-e2',
+        repeat: 1,
+        steps: [{ id: 'st-e2', kind: 'run', amount: '2000m', paceTarget: "1'00 / volta" }],
+      },
+      {
+        id: 'blk-e3',
+        repeat: 1,
+        steps: [{ id: 'st-e3', kind: 'rest', amount: '2\'30"', note: 'Parada' }],
+      },
+      {
+        id: 'blk-e4',
+        repeat: 8,
+        steps: [
+          { id: 'st-e4', kind: 'run', amount: '300m', paceTarget: '55" / volta' },
+          { id: 'st-e5', kind: 'walk', amount: '50"' },
+        ],
+      },
+      { id: 'blk-e5', repeat: 1, steps: [{ id: 'st-e6', kind: 'cooldown', amount: "10'" }] },
+    ],
+  },
+  {
+    id: 'tpl-6x800-trote',
+    label: '6x800m Trote',
+    title: '6x800m + Caminhada + Trote Leve',
+    type: 'intervals',
+    description: '',
+    blocks: [
+      { id: 'blk-f1', repeat: 1, steps: [{ id: 'st-f1', kind: 'warmup', amount: "10'" }] },
+      {
+        id: 'blk-f2',
+        repeat: 6,
+        steps: [
+          { id: 'st-f2', kind: 'run', amount: '800m', paceTarget: '58" / volta' },
+          { id: 'st-f3', kind: 'walk', amount: '100m' },
+          { id: 'st-f4', kind: 'rest', amount: '100m', note: 'Trote Leve' },
+        ],
+      },
+      { id: 'blk-f3', repeat: 1, steps: [{ id: 'st-f5', kind: 'cooldown', amount: "10'" }] },
+    ],
+  },
+];
+
 export class TrainingManager {
   constructor({ storeFile, db = null }) {
     this.storeFile = storeFile;
     this.db = db;
     this.plans = new Map(); // userId -> plan
+    this.templates = new Map(); // templateId -> template
     if (!this.db?.enabled) {
       this._load();
+      this._ensureDefaultTemplates();
     }
   }
 
@@ -132,6 +214,65 @@ export class TrainingManager {
         updatedAt: Number(r.updated_at || Date.now()),
         weeks: Array.isArray(r.weeks) ? r.weeks : [],
       });
+    }
+
+    const tplRes = await this.db.query(
+      'SELECT id, label, title, type, description, blocks, updated_at FROM training_templates ORDER BY updated_at ASC'
+    );
+    this.templates.clear();
+    for (const r of tplRes.rows) {
+      this.templates.set(r.id, {
+        id: r.id,
+        label: String(r.label || r.title || 'Modelo'),
+        title: String(r.title || r.label || 'Modelo'),
+        type: sanitizeType(r.type || 'intervals'),
+        description: String(r.description || ''),
+        blocks: Array.isArray(r.blocks) ? r.blocks : [],
+        updatedAt: Number(r.updated_at || Date.now()),
+      });
+    }
+    this._ensureDefaultTemplates();
+  }
+
+  _ensureDefaultTemplates() {
+    if (this.templates.size > 0) return;
+    const now = Date.now();
+    for (const tpl of DEFAULT_TEMPLATES) {
+      const item = {
+        ...tpl,
+        blocks: normalizeBlocks(tpl.blocks),
+        updatedAt: now,
+      };
+      this.templates.set(item.id, item);
+      this._persistTemplate(item);
+    }
+  }
+
+  _persistTemplate(tpl) {
+    if (this.db?.enabled) {
+      this.db.persist(
+        'training_templates.upsert',
+        `INSERT INTO training_templates (id, label, title, type, description, blocks, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
+         ON CONFLICT (id) DO UPDATE SET
+           label = EXCLUDED.label,
+           title = EXCLUDED.title,
+           type = EXCLUDED.type,
+           description = EXCLUDED.description,
+           blocks = EXCLUDED.blocks,
+           updated_at = EXCLUDED.updated_at`,
+        [tpl.id, tpl.label, tpl.title, tpl.type, tpl.description || '', JSON.stringify(tpl.blocks || []), tpl.updatedAt]
+      );
+    } else {
+      this._save();
+    }
+  }
+
+  _deleteTemplateDb(id) {
+    if (this.db?.enabled) {
+      this.db.persist('training_templates.delete', 'DELETE FROM training_templates WHERE id = $1', [id]);
+    } else {
+      this._save();
     }
   }
 
@@ -169,6 +310,20 @@ export class TrainingManager {
           });
         }
       }
+      const tpls = Array.isArray(raw.templates) ? raw.templates : [];
+      for (const t of tpls) {
+        if (t && t.id) {
+          this.templates.set(t.id, {
+            id: String(t.id),
+            label: String(t.label || t.title || 'Modelo'),
+            title: String(t.title || t.label || 'Modelo'),
+            type: sanitizeType(t.type || 'intervals'),
+            description: String(t.description || ''),
+            blocks: normalizeBlocks(t.blocks),
+            updatedAt: t.updatedAt || Date.now(),
+          });
+        }
+      }
     } catch {
       // Start fresh if corrupt
     }
@@ -179,7 +334,14 @@ export class TrainingManager {
     fs.mkdirSync(path.dirname(this.storeFile), { recursive: true });
     fs.writeFileSync(
       this.storeFile,
-      JSON.stringify({ plans: Array.from(this.plans.values()) }, null, 2),
+      JSON.stringify(
+        {
+          plans: Array.from(this.plans.values()),
+          templates: Array.from(this.templates.values()),
+        },
+        null,
+        2
+      ),
       'utf8'
     );
   }
@@ -325,5 +487,41 @@ export class TrainingManager {
     plan.updatedAt = Date.now();
     this._persistPlan(plan);
     return { plan: this.getPlan(userId), workout: { ...found } };
+  }
+
+  listTemplates() {
+    return Array.from(this.templates.values()).map((t) => ({
+      ...t,
+      blocks: Array.isArray(t.blocks) ? t.blocks : [],
+    }));
+  }
+
+  upsertTemplate(input = {}) {
+    const id = input.id && this.templates.has(input.id)
+      ? input.id
+      : `tpl-${crypto.randomBytes(4).toString('hex')}`;
+    const existing = this.templates.get(id);
+    const title = String(input.title ?? existing?.title ?? '').trim().slice(0, 80) || 'Modelo de Treino';
+    const label = String(input.label ?? existing?.label ?? title).trim().slice(0, 40) || title.slice(0, 40);
+    const saved = {
+      id,
+      label,
+      title,
+      type: sanitizeType(input.type ?? existing?.type ?? 'intervals'),
+      description: String(input.description ?? existing?.description ?? '').trim().slice(0, 600),
+      blocks: input.blocks !== undefined ? normalizeBlocks(input.blocks) : existing?.blocks || [],
+      updatedAt: Date.now(),
+    };
+    this.templates.set(id, saved);
+    this._persistTemplate(saved);
+    return { template: saved, templates: this.listTemplates() };
+  }
+
+  deleteTemplate(id) {
+    const existed = this.templates.delete(id);
+    if (existed) {
+      this._deleteTemplateDb(id);
+    }
+    return { deleted: existed, templates: this.listTemplates() };
   }
 }
