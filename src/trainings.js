@@ -32,6 +32,42 @@ function getMondayIso(dateStr) {
   return d.toISOString().slice(0, 10);
 }
 
+const STEP_KINDS = ['warmup', 'run', 'walk', 'rest', 'cooldown'];
+
+function normalizeBlocks(rawBlocks) {
+  if (!Array.isArray(rawBlocks)) return [];
+  return rawBlocks
+    .slice(0, 25)
+    .map((b) => {
+      if (!b || typeof b !== 'object') return null;
+      const repeat = Math.max(1, Math.min(50, Math.round(Number(b.repeat) || 1)));
+      const rawSteps = Array.isArray(b.steps) ? b.steps : [];
+      const steps = rawSteps
+        .slice(0, 10)
+        .map((s) => {
+          if (!s || typeof s !== 'object') return null;
+          const kind = STEP_KINDS.includes(String(s.kind || '').toLowerCase())
+            ? String(s.kind).toLowerCase()
+            : 'run';
+          return {
+            id: String(s.id || `st-${crypto.randomBytes(3).toString('hex')}`),
+            kind,
+            amount: String(s.amount || '').trim().slice(0, 32),
+            paceTarget: String(s.paceTarget || '').trim().slice(0, 48),
+            note: String(s.note || '').trim().slice(0, 64),
+          };
+        })
+        .filter((s) => s && (s.amount || s.paceTarget || s.note));
+      if (steps.length === 0) return null;
+      return {
+        id: String(b.id || `blk-${crypto.randomBytes(3).toString('hex')}`),
+        repeat,
+        steps,
+      };
+    })
+    .filter(Boolean);
+}
+
 function normalizeWorkout(input = {}, existing = null) {
   const type = sanitizeType(input.type ?? existing?.type ?? 'easy');
   const distanceKm =
@@ -56,6 +92,12 @@ function normalizeWorkout(input = {}, existing = null) {
     targetPace: String(input.targetPace ?? existing?.targetPace ?? '').trim().slice(0, 32),
     durationMin,
     description: String(input.description ?? existing?.description ?? '').trim().slice(0, 600),
+    blocks:
+      input.blocks !== undefined
+        ? normalizeBlocks(input.blocks)
+        : Array.isArray(existing?.blocks)
+          ? existing.blocks
+          : [],
     completed: Boolean(input.completed ?? existing?.completed ?? false),
     completedAt: existing?.completedAt ?? null,
     notes: String(input.notes ?? existing?.notes ?? '').trim().slice(0, 400),
