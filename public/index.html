@@ -30,12 +30,20 @@
       <div class="topbar-actions">
         <nav class="topbar-nav" aria-label="Primary">
           <a href="/" class="icon-btn active" aria-current="page">Live</a>
-          <a href="/map" class="icon-btn">Maps</a>
-          <a href="/devices" class="icon-btn">Runners</a>
+          <a href="/runs" class="icon-btn">Runs</a>
+          <a href="/devices" class="icon-btn">Devices</a>
         </nav>
         <button id="btn-logout" class="icon-btn" type="button">Sign Out</button>
       </div>
     </header>
+
+    <div id="run-join-banner" class="run-join-banner hidden" role="region" aria-label="Active Run">
+      <div class="run-join-text">
+        <strong id="run-join-title">Active Run</strong>
+        <span id="run-join-sub">Subscribe to track your devices on this run</span>
+      </div>
+      <a id="run-join-cta" class="icon-btn active" href="/runs">Join Run</a>
+    </div>
 
     <div class="map-floating-actions">
       <button id="btn-share-location" class="icon-btn gps-btn" type="button">
@@ -101,6 +109,6 @@
       integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
       crossorigin=""
     ></script>
-    <script src="/app.js"></script>
+    <script type="module" src="/app.js"></script>
   </body>
 </html>

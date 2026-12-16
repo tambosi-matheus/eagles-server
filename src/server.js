@@ -5,7 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MapManager } from './maps.js';
 import { PasskeyManager } from './passkeys.js';
+import { RunManager } from './runs.js';
 import { RunnerStore } from './store.js';
+import { UserManager } from './users.js';
 import { createLogger } from './logger.js';
 import {
   buildClearSessionCookie,
@@ -14,7 +16,7 @@ import {
   createRateLimiter,
   createSessionToken,
   getClientIp,
-  hasValidSessionCookie,
+  getSessionFromRequest,
   timingSafeEqualStr,
   verifyApiKey,
   verifyAppRequest,
@@ -31,6 +33,7 @@ const DEV_OPEN_AUTH = process.env.DEV_OPEN_AUTH === 'true';
 const ROUTE_FILE =
   process.env.ROUTE_FILE || path.resolve(__dirname, '../data/curitiba-route.json');
 const PUBLIC_DIR = path.resolve(__dirname, '../public');
+const STATE_DIR = process.env.STATE_DIR || path.resolve(__dirname, '../state');
 const API_KEY = process.env.INGEST_API_KEY || '';
 const APP_API_TOKEN = process.env.APP_API_TOKEN || '';
 const ADMIN_PASSWORD =
@@ -51,7 +54,7 @@ const SESSION_SECRET =
         .createHash('sha256')
         .update(`eagles-session:${ADMIN_PASSWORD}:${APP_API_TOKEN}:${ADMIN_SETUP_TOKEN}:${API_KEY}`)
         .digest('hex')
-    : '');
+    : 'eagles-local-dev-session-secret');
 const ALLOWED_ORIGINS = (
   process.env.ALLOWED_ORIGINS ||
   'https://eaglesrunclub.com,https://www.eaglesrunclub.com,https://eagles.boomhut.dev,http://localhost:3000'
@@ -81,6 +84,13 @@ const mapManager = new MapManager({
   defaultRouteFile: ROUTE_FILE,
   seedRouteFiles: SEED_ROUTE_FILES,
 });
+const userManager = new UserManager({
+  storeFile: path.join(STATE_DIR, 'users.json'),
+});
+const runManager = new RunManager({
+  storeFile: path.join(STATE_DIR, 'runs.json'),
+  mapManager,
+});
 const store = new RunnerStore(mapManager);
 const passkeys = new PasskeyManager({
   storeFile: PASSKEY_STORE_FILE,
@@ -90,7 +100,7 @@ const passkeys = new PasskeyManager({
 });
 
 const apiLimiter = createRateLimiter({ windowMs: 60_000, max: 300 });
-const loginLimiter = createRateLimiter({ windowMs: 15 * 60_000, max: 10 });
+const loginLimiter = createRateLimiter({ windowMs: 15 * 60_000, max: 20 });
 
 function isHttpsRequest(req) {
   return String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https';
@@ -143,6 +153,8 @@ function serveStatic(req, reqPath, res) {
   let safePath = reqPath;
   if (safePath === '/') {
     safePath = '/index.html';
+  } else if (safePath === '/runs' || safePath === '/runs/' || safePath.startsWith('/join/')) {
+    safePath = '/runs.html';
   } else if (safePath === '/devices' || safePath === '/devices/') {
     safePath = '/devices.html';
   } else if (safePath === '/map' || safePath === '/map/') {
@@ -176,13 +188,36 @@ function serveStatic(req, reqPath, res) {
   });
 }
 
+function getCurrentUser(req) {
+  const session = getSessionFromRequest(req, SESSION_SECRET);
+  if (session) {
+    if (session.userId) {
+      const found = userManager.getUser(session.userId);
+      if (found) return found;
+    }
+    // Legacy admin session cookie without userId
+    if (!session.role || session.role === 'admin') {
+      return userManager.ensureAdminUser();
+    }
+  }
+  if (DEV_OPEN_AUTH) {
+    return userManager.ensureAdminUser();
+  }
+  return null;
+}
+
 function isApiKeyAuthed(req) {
   return verifyApiKey(req, API_KEY);
 }
 
 function isSessionAuthed(req) {
-  if (DEV_OPEN_AUTH) return true;
-  return hasValidSessionCookie(req, SESSION_SECRET);
+  return getCurrentUser(req) !== null;
+}
+
+function isAdminUser(req) {
+  if (isApiKeyAuthed(req)) return true;
+  const user = getCurrentUser(req);
+  return Boolean(user && user.role === 'admin');
 }
 
 function isAppAuthed(req, pathname) {
@@ -193,8 +228,16 @@ function canReadAppApi(req, pathname) {
   return isAppAuthed(req, pathname) || isSessionAuthed(req) || isApiKeyAuthed(req);
 }
 
-function canControlAdmin(req) {
-  return isSessionAuthed(req) || isApiKeyAuthed(req);
+function issueUserCookie(req, user) {
+  const token = createSessionToken(SESSION_SECRET, {
+    claims: {
+      userId: user.id,
+      username: user.username,
+      displayName: user.displayName,
+      role: user.role,
+    },
+  });
+  return buildSessionCookie(token, { secure: isHttpsRequest(req) });
 }
 
 const server = http.createServer(async (req, res) => {
@@ -233,7 +276,49 @@ const server = http.createServer(async (req, res) => {
     return serveStatic(req, url.pathname === '/favicon.ico' ? '/eagles-icon.png' : url.pathname, res);
   }
 
-  // Web session login (rate-limited)
+  // Current authenticated user profile & role
+  if (req.method === 'GET' && url.pathname === '/api/me') {
+    const user = getCurrentUser(req);
+    if (!user) {
+      return sendJson(req, res, 401, { authenticated: false, user: null });
+    }
+    return sendJson(req, res, 200, { authenticated: true, user });
+  }
+
+  // Register a normal runner account
+  if (req.method === 'POST' && url.pathname === '/api/auth/register') {
+    const ip = getClientIp(req);
+    const limit = loginLimiter(ip);
+    if (!limit.allowed) {
+      return sendJson(
+        req,
+        res,
+        429,
+        { error: 'Too many attempts. Please wait a few minutes.' },
+        { 'Retry-After': String(limit.retryAfterSeconds) }
+      );
+    }
+    try {
+      const body = await readJsonBody(req);
+      const user = userManager.register({
+        username: body.username,
+        password: body.password,
+        displayName: body.displayName,
+        role: 'user',
+      });
+      return sendJson(
+        req,
+        res,
+        201,
+        { ok: true, user },
+        { 'Set-Cookie': issueUserCookie(req, user) }
+      );
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  // Web session login (supports normal user username+password OR ADM password)
   if (req.method === 'POST' && url.pathname === '/api/auth/login') {
     const ip = getClientIp(req);
     const limit = loginLimiter(ip);
@@ -248,18 +333,36 @@ const server = http.createServer(async (req, res) => {
     }
     try {
       const body = await readJsonBody(req);
+      const username = typeof body.username === 'string' ? body.username.trim() : '';
       const password = typeof body.password === 'string' ? body.password : '';
-      if (!ADMIN_PASSWORD || !timingSafeEqualStr(password, ADMIN_PASSWORD)) {
-        return sendJson(req, res, 401, { error: 'Invalid access code.' });
+
+      // 1. Check ADM access code (when username is omitted or 'admin')
+      if ((!username || username.toLowerCase() === 'admin') && ADMIN_PASSWORD && timingSafeEqualStr(password, ADMIN_PASSWORD)) {
+        const admin = userManager.ensureAdminUser();
+        return sendJson(
+          req,
+          res,
+          200,
+          { ok: true, user: admin },
+          { 'Set-Cookie': issueUserCookie(req, admin) }
+        );
       }
-      const token = createSessionToken(SESSION_SECRET);
-      return sendJson(
-        req,
-        res,
-        200,
-        { ok: true },
-        { 'Set-Cookie': buildSessionCookie(token, { secure: isHttpsRequest(req) }) }
-      );
+
+      // 2. Check registered normal user credentials
+      if (username) {
+        const user = userManager.authenticate(username, password);
+        if (user) {
+          return sendJson(
+            req,
+            res,
+            200,
+            { ok: true, user },
+            { 'Set-Cookie': issueUserCookie(req, user) }
+          );
+        }
+      }
+
+      return sendJson(req, res, 401, { error: 'Invalid credentials.' });
     } catch (err) {
       return sendJson(req, res, 400, { error: err.message });
     }
@@ -295,24 +398,16 @@ const server = http.createServer(async (req, res) => {
     const ip = getClientIp(req);
     const limit = loginLimiter(ip);
     if (!limit.allowed) {
-      return sendJson(
-        req,
-        res,
-        429,
-        { error: 'Too many attempts. Please wait a few minutes.' },
-        { 'Retry-After': String(limit.retryAfterSeconds) }
-      );
+      return sendJson(req, res, 429, { error: 'Too many attempts.' }, { 'Retry-After': String(limit.retryAfterSeconds) });
     }
     try {
       const body = await readJsonBody(req);
       const setupToken = typeof body.setupToken === 'string' ? body.setupToken : '';
       const canEnroll =
-        isSessionAuthed(req) ||
+        isAdminUser(req) ||
         (Boolean(ADMIN_SETUP_TOKEN) && timingSafeEqualStr(setupToken, ADMIN_SETUP_TOKEN));
       if (!canEnroll) {
-        return sendJson(req, res, 401, {
-          error: 'Invalid setup token or admin session required to enroll a passkey.',
-        });
+        return sendJson(req, res, 401, { error: 'Admin session or setup token required.' });
       }
       const { challengeId, options } = await passkeys.createRegistrationOptions(req);
       return sendJson(req, res, 200, { challengeId, options });
@@ -326,37 +421,29 @@ const server = http.createServer(async (req, res) => {
     const ip = getClientIp(req);
     const limit = loginLimiter(ip);
     if (!limit.allowed) {
-      return sendJson(
-        req,
-        res,
-        429,
-        { error: 'Too many attempts. Please wait a few minutes.' },
-        { 'Retry-After': String(limit.retryAfterSeconds) }
-      );
+      return sendJson(req, res, 429, { error: 'Too many attempts.' }, { 'Retry-After': String(limit.retryAfterSeconds) });
     }
     try {
       const body = await readJsonBody(req);
       const setupToken = typeof body.setupToken === 'string' ? body.setupToken : '';
       const canEnroll =
-        isSessionAuthed(req) ||
+        isAdminUser(req) ||
         (Boolean(ADMIN_SETUP_TOKEN) && timingSafeEqualStr(setupToken, ADMIN_SETUP_TOKEN));
       if (!canEnroll) {
-        return sendJson(req, res, 401, {
-          error: 'Invalid setup token or admin session required to enroll a passkey.',
-        });
+        return sendJson(req, res, 401, { error: 'Admin session or setup token required.' });
       }
       const saved = await passkeys.verifyRegistration(req, {
         challengeId: body.challengeId,
         response: body.response,
         label: body.label,
       });
-      const token = createSessionToken(SESSION_SECRET);
+      const admin = userManager.ensureAdminUser();
       return sendJson(
         req,
         res,
         200,
-        { ok: true, passkey: saved },
-        { 'Set-Cookie': buildSessionCookie(token, { secure: isHttpsRequest(req) }) }
+        { ok: true, passkey: saved, user: admin },
+        { 'Set-Cookie': issueUserCookie(req, admin) }
       );
     } catch (err) {
       return sendJson(req, res, 400, { error: err.message });
@@ -368,13 +455,7 @@ const server = http.createServer(async (req, res) => {
     const ip = getClientIp(req);
     const limit = loginLimiter(ip);
     if (!limit.allowed) {
-      return sendJson(
-        req,
-        res,
-        429,
-        { error: 'Too many sign-in attempts. Please wait a few minutes.' },
-        { 'Retry-After': String(limit.retryAfterSeconds) }
-      );
+      return sendJson(req, res, 429, { error: 'Too many sign-in attempts.' }, { 'Retry-After': String(limit.retryAfterSeconds) });
     }
     try {
       const { challengeId, options } = await passkeys.createAuthenticationOptions(req);
@@ -389,13 +470,7 @@ const server = http.createServer(async (req, res) => {
     const ip = getClientIp(req);
     const limit = loginLimiter(ip);
     if (!limit.allowed) {
-      return sendJson(
-        req,
-        res,
-        429,
-        { error: 'Too many sign-in attempts. Please wait a few minutes.' },
-        { 'Retry-After': String(limit.retryAfterSeconds) }
-      );
+      return sendJson(req, res, 429, { error: 'Too many sign-in attempts.' }, { 'Retry-After': String(limit.retryAfterSeconds) });
     }
     try {
       const body = await readJsonBody(req);
@@ -403,13 +478,13 @@ const server = http.createServer(async (req, res) => {
         challengeId: body.challengeId,
         response: body.response,
       });
-      const token = createSessionToken(SESSION_SECRET);
+      const admin = userManager.ensureAdminUser();
       return sendJson(
         req,
         res,
         200,
-        { ok: true, passkey: matched },
-        { 'Set-Cookie': buildSessionCookie(token, { secure: isHttpsRequest(req) }) }
+        { ok: true, passkey: matched, user: admin },
+        { 'Set-Cookie': issueUserCookie(req, admin) }
       );
     } catch (err) {
       return sendJson(req, res, 401, { error: err.message });
@@ -428,8 +503,199 @@ const server = http.createServer(async (req, res) => {
       totalKm: Number((primary.totalMeters / 1000).toFixed(2)),
       openMapCount: mapManager.getOpenMaps().length,
       runnerCount: store.runners.size,
+      runCount: runManager.runs.size,
       routeSession: store.getRouteSession(),
     });
+  }
+
+  // Logged-in user's own devices (add X devices)
+  if (req.method === 'GET' && url.pathname === '/api/my/devices') {
+    const user = getCurrentUser(req);
+    if (!user) return sendJson(req, res, 401, { error: 'Unauthorized' });
+    return sendJson(req, res, 200, { devices: userManager.listDevices(user.id) });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/my/devices') {
+    const user = getCurrentUser(req);
+    if (!user) return sendJson(req, res, 401, { error: 'Unauthorized' });
+    try {
+      const body = await readJsonBody(req);
+      const device = userManager.addDevice(user.id, {
+        deviceId: body.deviceId,
+        label: body.label,
+        shownName: body.shownName,
+        bib: body.bib,
+        color: body.color,
+      });
+      return sendJson(req, res, 200, {
+        ok: true,
+        device,
+        devices: userManager.listDevices(user.id),
+      });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/my/devices/delete') {
+    const user = getCurrentUser(req);
+    if (!user) return sendJson(req, res, 401, { error: 'Unauthorized' });
+    try {
+      const body = await readJsonBody(req);
+      const removed = userManager.removeDevice(user.id, body.deviceId);
+      if (body.deviceId) store.removeRunner(body.deviceId);
+      return sendJson(req, res, 200, {
+        ok: true,
+        removed,
+        devices: userManager.listDevices(user.id),
+      });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  // Runs: list all runs + active banner runs
+  if (req.method === 'GET' && url.pathname === '/api/runs') {
+    if (!canReadAppApi(req, url.pathname)) {
+      return sendJson(req, res, 401, { error: 'Unauthorized' });
+    }
+    const user = getCurrentUser(req);
+    const runs = runManager.listRuns(user?.id || null);
+    return sendJson(req, res, 200, {
+      activeRunId: runManager.activeRunId,
+      runs,
+      bannerRuns: runs.filter((r) => r.bannerActive && !r.subscribed),
+      userRole: user?.role || 'user',
+    });
+  }
+
+  // Runs: look up a run by QR invite code
+  if (req.method === 'GET' && url.pathname.startsWith('/api/runs/code/')) {
+    if (!canReadAppApi(req, url.pathname)) {
+      return sendJson(req, res, 401, { error: 'Unauthorized' });
+    }
+    const user = getCurrentUser(req);
+    const code = decodeURIComponent(url.pathname.slice('/api/runs/code/'.length));
+    const run = runManager.findByInviteCode(code, user?.id || null);
+    if (!run) return sendJson(req, res, 404, { error: 'Run invite code not found.' });
+    return sendJson(req, res, 200, { run });
+  }
+
+  // Runs: ADM creates a new run (optionally uploading GPX/JSON track data in the same call)
+  if (req.method === 'POST' && url.pathname === '/api/runs') {
+    if (!isAdminUser(req)) {
+      return sendJson(req, res, 403, { error: 'Admin (ADM) role required to create a run.' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      let mapId = body.mapId || null;
+      if (body.gpx || body.json) {
+        const createdMap = mapManager.addMap({
+          name: body.name,
+          distanceLabel: body.distanceLabel,
+          city: body.city,
+          color: body.color,
+          gpx: body.gpx,
+          json: body.json,
+          open: true,
+          setPrimary: true,
+        });
+        mapId = createdMap.id;
+      }
+      const run = runManager.createRun({
+        name: body.name,
+        date: body.date,
+        city: body.city,
+        distanceLabel: body.distanceLabel,
+        mapId,
+        bannerActive: body.bannerActive !== false,
+      });
+      store.recomputeAll();
+      return sendJson(req, res, 201, { ok: true, run, runs: runManager.listRuns(getCurrentUser(req)?.id) });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  // Runs: ADM selects active run
+  if (req.method === 'POST' && url.pathname === '/api/runs/select') {
+    if (!isAdminUser(req)) {
+      return sendJson(req, res, 403, { error: 'Admin role required.' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      const run = runManager.setActiveRun(body.runId);
+      store.recomputeAll();
+      return sendJson(req, res, 200, { ok: true, run, runs: runManager.listRuns(getCurrentUser(req)?.id) });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  // Runs: ADM toggles in-app banner for a run
+  if (req.method === 'POST' && url.pathname === '/api/runs/banner') {
+    if (!isAdminUser(req)) {
+      return sendJson(req, res, 403, { error: 'Admin role required.' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      const run = runManager.toggleBanner(body.runId, Boolean(body.bannerActive));
+      return sendJson(req, res, 200, { ok: true, run, runs: runManager.listRuns(getCurrentUser(req)?.id) });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  // Runs: ADM deletes a run
+  if (req.method === 'POST' && url.pathname === '/api/runs/delete') {
+    if (!isAdminUser(req)) {
+      return sendJson(req, res, 403, { error: 'Admin role required.' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      runManager.deleteRun(body.runId);
+      return sendJson(req, res, 200, { ok: true, runs: runManager.listRuns(getCurrentUser(req)?.id) });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  // Runs: Normal user (or ADM) subscribes to a run with chosen devices & shown name
+  if (req.method === 'POST' && url.pathname === '/api/runs/subscribe') {
+    const user = getCurrentUser(req);
+    if (!user) return sendJson(req, res, 401, { error: 'Unauthorized' });
+    try {
+      const body = await readJsonBody(req);
+      const run = runManager.subscribeUser(body.runId, user.id, {
+        shownName: body.shownName || user.displayName,
+        bib: body.bib,
+        color: body.color,
+        deviceIds: body.deviceIds,
+      });
+      // Update shown name on any already-live runners belonging to this subscription
+      for (const devId of run.mySubscription?.deviceIds || []) {
+        if (store.runners.has(devId)) {
+          store.renameRunner(devId, run.mySubscription.shownName);
+        }
+      }
+      store.recomputeAll();
+      return sendJson(req, res, 200, { ok: true, run, runs: runManager.listRuns(user.id) });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  // Runs: Unsubscribe from a run
+  if (req.method === 'POST' && url.pathname === '/api/runs/unsubscribe') {
+    const user = getCurrentUser(req);
+    if (!user) return sendJson(req, res, 401, { error: 'Unauthorized' });
+    try {
+      const body = await readJsonBody(req);
+      const run = runManager.unsubscribeUser(body.runId, user.id);
+      return sendJson(req, res, 200, { ok: true, run, runs: runManager.listRuns(user.id) });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
   }
 
   // Full marathon route geometry + all open maps
@@ -440,7 +706,7 @@ const server = http.createServer(async (req, res) => {
     return sendJson(req, res, 200, mapManager.getPublicRoutePayload());
   }
 
-  // Map management: list all maps, open maps, and runner assignments
+  // Map management: list all maps
   if (req.method === 'GET' && url.pathname === '/api/maps') {
     if (!canReadAppApi(req, url.pathname)) {
       return sendJson(req, res, 401, { error: 'Unauthorized' });
@@ -451,10 +717,10 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
-  // Map management: add a new map (GPX or JSON)
+  // Map management: add a new map (ADM only)
   if (req.method === 'POST' && url.pathname === '/api/maps') {
-    if (!canControlAdmin(req)) {
-      return sendJson(req, res, 401, { error: 'Unauthorized' });
+    if (!isAdminUser(req)) {
+      return sendJson(req, res, 403, { error: 'Admin role required.' });
     }
     try {
       const body = await readJsonBody(req);
@@ -475,11 +741,8 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // Map management: change current primary map
   if (req.method === 'POST' && url.pathname === '/api/maps/select') {
-    if (!canControlAdmin(req)) {
-      return sendJson(req, res, 401, { error: 'Unauthorized' });
-    }
+    if (!isAdminUser(req)) return sendJson(req, res, 403, { error: 'Admin role required.' });
     try {
       const body = await readJsonBody(req);
       const state = mapManager.setPrimaryMap(body.mapId);
@@ -490,11 +753,8 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // Map management: toggle a map open/closed
   if (req.method === 'POST' && url.pathname === '/api/maps/open') {
-    if (!canControlAdmin(req)) {
-      return sendJson(req, res, 401, { error: 'Unauthorized' });
-    }
+    if (!isAdminUser(req)) return sendJson(req, res, 403, { error: 'Admin role required.' });
     try {
       const body = await readJsonBody(req);
       const state = mapManager.setMapOpen(body.mapId, Boolean(body.open));
@@ -505,11 +765,8 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // Map management: assign a runner to a specific open map (or null for default)
   if (req.method === 'POST' && url.pathname === '/api/maps/assign') {
-    if (!canControlAdmin(req)) {
-      return sendJson(req, res, 401, { error: 'Unauthorized' });
-    }
+    if (!isSessionAuthed(req)) return sendJson(req, res, 401, { error: 'Unauthorized' });
     try {
       const body = await readJsonBody(req);
       const state = mapManager.assignDevice(body.runnerId, body.mapId || null);
@@ -520,11 +777,8 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // Map management: delete a map
   if (req.method === 'POST' && url.pathname === '/api/maps/delete') {
-    if (!canControlAdmin(req)) {
-      return sendJson(req, res, 401, { error: 'Unauthorized' });
-    }
+    if (!isAdminUser(req)) return sendJson(req, res, 403, { error: 'Admin role required.' });
     try {
       const body = await readJsonBody(req);
       const state = mapManager.deleteMap(body.mapId);
@@ -583,46 +837,32 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
-  // Rename a runner
   if (req.method === 'POST' && url.pathname === '/api/runners/rename') {
-    if (!canControlAdmin(req)) {
-      return sendJson(req, res, 401, { error: 'Unauthorized' });
-    }
+    if (!isSessionAuthed(req)) return sendJson(req, res, 401, { error: 'Unauthorized' });
     try {
       const body = await readJsonBody(req);
       const updated = store.renameRunner(body.runnerId, body.name);
-      return sendJson(req, res, 200, {
-        ok: true,
-        runner: updated,
-        runners: store.listKnownDevices(),
-      });
+      return sendJson(req, res, 200, { ok: true, runner: updated, runners: store.listKnownDevices() });
     } catch (err) {
       return sendJson(req, res, 400, { error: err.message });
     }
   }
 
-  // Remove a runner from live tracking
   if (req.method === 'POST' && url.pathname === '/api/runners/remove') {
-    if (!canControlAdmin(req)) {
-      return sendJson(req, res, 401, { error: 'Unauthorized' });
-    }
+    if (!isAdminUser(req)) return sendJson(req, res, 403, { error: 'Admin role required.' });
     try {
       const body = await readJsonBody(req);
       const removed = store.removeRunner(body.runnerId);
-      return sendJson(req, res, 200, {
-        ok: true,
-        removed,
-        runners: store.listKnownDevices(),
-      });
+      return sendJson(req, res, 200, { ok: true, removed, runners: store.listKnownDevices() });
     } catch (err) {
       return sendJson(req, res, 400, { error: err.message });
     }
   }
 
-  // Begin / End Route Tracking session (resets distance to 0m at start time for overlap disambiguation)
+  // Begin / End Route Tracking session (ADM only)
   if (req.method === 'POST' && url.pathname === '/api/tracking') {
-    if (!canControlAdmin(req)) {
-      return sendJson(req, res, 401, { error: 'Unauthorized' });
+    if (!isAdminUser(req)) {
+      return sendJson(req, res, 403, { error: 'Admin role required.' });
     }
     try {
       const body = await readJsonBody(req);
@@ -630,33 +870,15 @@ const server = http.createServer(async (req, res) => {
       if (action !== 'start' && action !== 'stop') {
         return sendJson(req, res, 400, { error: 'Invalid action: expected "start" or "stop".' });
       }
-
-      if (action === 'start') {
-        const routeSession = store.startRouteTracking(Date.now());
-        log.info('POST /api/tracking', 'Route tracking started', {
-          startedAt: routeSession.startedAt,
-          runners: store.runners.size,
-        });
-        return sendJson(req, res, 200, {
-          ok: true,
-          routeSession,
-          runners: store.listKnownDevices(),
-        });
-      }
-
-      const routeSession = store.stopRouteTracking();
-      log.info('POST /api/tracking', 'Route tracking ended');
-      return sendJson(req, res, 200, {
-        ok: true,
-        routeSession,
-        runners: store.listKnownDevices(),
-      });
+      const routeSession =
+        action === 'start' ? store.startRouteTracking(Date.now()) : store.stopRouteTracking();
+      return sendJson(req, res, 200, { ok: true, routeSession, runners: store.listKnownDevices() });
     } catch (err) {
       return sendJson(req, res, 400, { error: err.message });
     }
   }
 
-  // Ingest runner location pings from mobile app / browser Geolocation API
+  // Ingest runner location pings from mobile device GPS
   if (req.method === 'POST' && url.pathname === '/api/locations') {
     if (!canReadAppApi(req, url.pathname)) {
       return sendJson(req, res, 401, { error: 'Unauthorized' });
@@ -664,18 +886,33 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = await readJsonBody(req);
       const pings = Array.isArray(body) ? body : Array.isArray(body.pings) ? body.pings : [body];
-      const results = pings.map((p) => store.ingestPing(p));
+      const results = pings.map((p) => {
+        // Enrich with the user's chosen subscription shownName / bib / color if subscribed
+        const subMatch = p?.runnerId ? runManager.findSubscriptionForDevice(p.runnerId) : null;
+        if (subMatch) {
+          return store.ingestPing({
+            ...p,
+            name: subMatch.subscription.shownName || p.name,
+            bib: subMatch.subscription.bib || p.bib || '',
+            color: subMatch.subscription.color || p.color,
+          });
+        }
+        return store.ingestPing(p);
+      });
       return sendJson(req, res, 200, { accepted: results.length, runners: results });
     } catch (err) {
       return sendJson(req, res, 400, { error: err.message });
     }
   }
 
-  // Protected web UI (/, /devices, /map, and static assets)
+  // Protected web UI (/, /runs, /join/:code, /devices, /map)
   if (req.method === 'GET') {
     if (!isSessionAuthed(req)) {
       const isPage =
         url.pathname === '/' ||
+        url.pathname === '/runs' ||
+        url.pathname === '/runs/' ||
+        url.pathname.startsWith('/join/') ||
         url.pathname === '/devices' ||
         url.pathname === '/devices/' ||
         url.pathname === '/map' ||
@@ -705,12 +942,9 @@ server.listen(PORT, HOST, () => {
     route: primary.name,
     totalKm: (primary.totalMeters / 1000).toFixed(2),
     waypoints: primary.points.length,
-    openMaps: mapManager.getOpenMaps().length,
+    runs: runManager.runs.size,
   });
   if (DEV_OPEN_AUTH) {
-    log.warn(null, 'DEV_OPEN_AUTH is enabled (local development only — login bypassed)');
-  } else {
-    if (!APP_API_TOKEN) log.warn(null, 'APP_API_TOKEN is not set; mobile app API calls will be rejected');
-    if (!ADMIN_PASSWORD) log.warn(null, 'ADMIN_PASSWORD is not set; web login disabled');
+    log.warn(null, 'DEV_OPEN_AUTH is enabled (local development only — auto-signed in as ADM)');
   }
 });

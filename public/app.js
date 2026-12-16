@@ -1,8 +1,9 @@
 /* global L */
-const map = L.map('map', {
-  zoomControl: false,
-}).setView([-25.4284, -49.2733], 13);
+import { LiveViewModel } from './mvvm/live-viewmodel.js';
 
+const vm = new LiveViewModel();
+
+const map = L.map('map', { zoomControl: false }).setView([-25.4284, -49.2733], 13);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19,
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
@@ -18,7 +19,11 @@ const btnFit = document.getElementById('btn-fit');
 const btnRaw = document.getElementById('btn-raw');
 const btnLogout = document.getElementById('btn-logout');
 
-// Geolocation tracking UI elements
+const runJoinBannerEl = document.getElementById('run-join-banner');
+const runJoinTitleEl = document.getElementById('run-join-title');
+const runJoinSubEl = document.getElementById('run-join-sub');
+const runJoinCtaEl = document.getElementById('run-join-cta');
+
 const btnShareLocation = document.getElementById('btn-share-location');
 const gpsBtnLabelEl = document.getElementById('gps-btn-label');
 const gpsBannerEl = document.getElementById('gps-status-banner');
@@ -31,327 +36,21 @@ const profileBibInput = document.getElementById('profile-bib');
 const profileColorInput = document.getElementById('profile-color');
 const btnProfileCancel = document.getElementById('btn-profile-cancel');
 
-const PROFILE_STORAGE_KEY = 'eagles_runner_profile_v1';
-const MIN_SEND_INTERVAL_MS = 4000;
-const HEARTBEAT_SEND_MS = 15000;
-const MIN_MOVE_METERS = 4;
-
 let routeLayer = null;
-let showRawGps = false;
-let selectedRunnerId = null;
-const runnersById = new Map();
+let routeRendered = false;
+let watchId = null;
+let wakeLock = null;
 const markers = new Map();
 const rawMarkers = new Map();
 
-// Device GPS tracking state
-let watchId = null;
-let wakeLock = null;
-let lastSentAt = 0;
-let lastSentCoords = null;
-let latestBatteryPct = null;
-
-function loadProfile() {
-  try {
-    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && parsed.runnerId) return parsed;
-    }
-  } catch {
-    // Ignore storage errors
-  }
-  const id =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? `mob-${crypto.randomUUID().slice(0, 8)}`
-      : `mob-${Math.random().toString(36).slice(2, 10)}`;
-  return { runnerId: id, name: '', bib: '', color: '#ff4d00' };
-}
-
-function saveProfile(profile) {
-  try {
-    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-let runnerProfile = loadProfile();
-
-function haversineMeters(lat1, lon1, lat2, lon2) {
-  const R = 6371000;
-  const toRad = (d) => (d * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-function showGpsBanner(text, { error = false } = {}) {
-  if (!text) {
-    gpsBannerEl.classList.add('hidden');
-    gpsBannerEl.classList.remove('error');
-    gpsStatusTextEl.textContent = '';
-    return;
-  }
-  gpsStatusTextEl.textContent = text;
-  gpsBannerEl.classList.toggle('error', error);
-  gpsBannerEl.classList.remove('hidden');
-}
-
-function updateGpsButton() {
-  const active = watchId !== null;
-  btnShareLocation.classList.toggle('tracking', active);
-  gpsBtnLabelEl.textContent = active ? 'Stop GPS' : 'Share Location';
-}
-
-async function requestWakeLock() {
-  if (!('wakeLock' in navigator) || wakeLock) return;
-  try {
-    wakeLock = await navigator.wakeLock.request('screen');
-    wakeLock.addEventListener('release', () => {
-      wakeLock = null;
-    });
-  } catch {
-    // Wake Lock is best-effort
-  }
-}
-
-async function releaseWakeLock() {
-  if (!wakeLock) return;
-  try {
-    await wakeLock.release();
-  } catch {
-    // Ignore
-  }
-  wakeLock = null;
-}
-
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && watchId !== null) {
-    requestWakeLock();
-  }
-});
-
-if (typeof navigator.getBattery === 'function') {
-  navigator
-    .getBattery()
-    .then((bat) => {
-      const update = () => {
-        latestBatteryPct = Math.round(bat.level * 100);
-      };
-      update();
-      bat.addEventListener('levelchange', update);
-    })
-    .catch(() => {});
-}
-
-async function sendDevicePing(position) {
-  const { latitude, longitude, accuracy } = position.coords;
-  const now = Date.now();
-
-  if (lastSentCoords) {
-    const dt = now - lastSentAt;
-    const moved = haversineMeters(lastSentCoords.lat, lastSentCoords.lon, latitude, longitude);
-    if (dt < MIN_SEND_INTERVAL_MS) return;
-    if (moved < MIN_MOVE_METERS && dt < HEARTBEAT_SEND_MS) return;
-  }
-
-  lastSentAt = now;
-  lastSentCoords = { lat: latitude, lon: longitude };
-
-  const accText = Number.isFinite(accuracy) ? `±${Math.round(accuracy)}m` : '';
-  showGpsBanner(`Tracking as ${runnerProfile.name}${accText ? ` · GPS ${accText}` : ''}`);
-
-  try {
-    const res = await fetch('/api/locations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        runnerId: runnerProfile.runnerId,
-        name: runnerProfile.name,
-        bib: runnerProfile.bib || '',
-        color: runnerProfile.color || '#ff4d00',
-        lat: latitude,
-        lon: longitude,
-        accuracyMeters: Number.isFinite(accuracy) ? Math.round(accuracy) : null,
-        batteryPct: latestBatteryPct,
-        timestamp: position.timestamp || now,
-        source: 'device-gps',
-      }),
-    });
-    if (res.status === 401) {
-      stopLocationTracking();
-      window.location.href = '/login?next=/';
-      return;
-    }
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      showGpsBanner(err.error || 'Failed to send GPS location', { error: true });
-    }
-  } catch {
-    showGpsBanner('Network offline — retrying on next GPS fix…', { error: true });
-  }
-}
-
-function startLocationTracking() {
-  if (!('geolocation' in navigator)) {
-    showGpsBanner('Geolocation is not supported by this browser.', { error: true });
-    return;
-  }
-  if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
-    showGpsBanner('Mobile browsers require HTTPS (or localhost) for GPS access.', { error: true });
-    return;
-  }
-
-  if (watchId !== null) return;
-
-  lastSentAt = 0;
-  lastSentCoords = null;
-  showGpsBanner('Requesting location permission…');
-
-  watchId = navigator.geolocation.watchPosition(
-    (pos) => {
-      sendDevicePing(pos);
-      if (selectedRunnerId === null) {
-        selectedRunnerId = runnerProfile.runnerId;
-      }
-    },
-    (err) => {
-      if (err.code === err.PERMISSION_DENIED) {
-        stopLocationTracking();
-        showGpsBanner('Location permission denied. Enable location access in your browser settings.', {
-          error: true,
-        });
-      } else if (err.code === err.POSITION_UNAVAILABLE) {
-        showGpsBanner('Waiting for GPS signal…', { error: true });
-      } else if (err.code === err.TIMEOUT) {
-        showGpsBanner('GPS fix timed out — retrying…', { error: true });
-      } else {
-        showGpsBanner(err.message || 'Location error', { error: true });
-      }
-    },
-    {
-      enableHighAccuracy: true,
-      maximumAge: 5000,
-      timeout: 15000,
-    }
-  );
-
-  requestWakeLock();
-  updateGpsButton();
-}
-
-function stopLocationTracking() {
-  if (watchId !== null) {
-    navigator.geolocation.clearWatch(watchId);
-    watchId = null;
-  }
-  releaseWakeLock();
-  updateGpsButton();
-  showGpsBanner('');
-}
-
-function openProfileModal() {
-  profileNameInput.value = runnerProfile.name || '';
-  profileBibInput.value = runnerProfile.bib || '';
-  profileColorInput.value = runnerProfile.color || '#ff4d00';
-  profileModalEl.classList.remove('hidden');
-  profileNameInput.focus();
-}
-
-function closeProfileModal() {
-  profileModalEl.classList.add('hidden');
-}
-
-btnShareLocation?.addEventListener('click', () => {
-  if (watchId !== null) {
-    stopLocationTracking();
-    return;
-  }
-  if (!runnerProfile.name) {
-    openProfileModal();
-  } else {
-    startLocationTracking();
-  }
-});
-
-btnEditProfile?.addEventListener('click', () => {
-  openProfileModal();
-});
-
-btnProfileCancel?.addEventListener('click', () => {
-  closeProfileModal();
-});
-
-profileModalEl?.addEventListener('click', (ev) => {
-  if (ev.target === profileModalEl) closeProfileModal();
-});
-
-profileFormEl?.addEventListener('submit', (ev) => {
-  ev.preventDefault();
-  const name = profileNameInput.value.trim();
-  if (!name) return;
-  runnerProfile = {
-    ...runnerProfile,
-    name,
-    bib: profileBibInput.value.trim(),
-    color: profileColorInput.value || '#ff4d00',
-  };
-  saveProfile(runnerProfile);
-  closeProfileModal();
-  if (watchId === null) {
-    startLocationTracking();
-  } else {
-    lastSentAt = 0; // Push updated name/color on next fix
-    showGpsBanner(`Tracking as ${runnerProfile.name}`);
-  }
-});
-
-sheetToggleEl.addEventListener('click', () => {
-  sheetEl.classList.toggle('collapsed');
-});
-
-btnFit.addEventListener('click', () => {
-  selectedRunnerId = null;
-  if (routeLayer) {
-    map.fitBounds(routeLayer.getBounds(), { padding: [40, 80] });
-  }
-  renderRunnerList();
-});
-
-btnRaw.addEventListener('click', () => {
-  showRawGps = !showRawGps;
-  btnRaw.textContent = `GPS Dots: ${showRawGps ? 'On' : 'Off'}`;
-  btnRaw.classList.toggle('active', showRawGps);
-  for (const [, rawLayer] of rawMarkers) {
-    if (showRawGps) {
-      rawLayer.addTo(map);
-    } else {
-      rawLayer.remove();
-    }
-  }
-});
-
-btnLogout?.addEventListener('click', async () => {
-  stopLocationTracking();
-  await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
-  window.location.href = '/login?next=/';
-});
-
 function formatPace(secPerKm) {
   if (!secPerKm || !Number.isFinite(secPerKm)) return '--:-- /km';
-  const mins = Math.floor(secPerKm / 60);
-  const secs = Math.round(secPerKm % 60);
-  return `${mins}:${String(secs).padStart(2, '0')} /km`;
+  return `${Math.floor(secPerKm / 60)}:${String(Math.round(secPerKm % 60)).padStart(2, '0')} /km`;
 }
 
 function formatAge(ageSeconds) {
   if (ageSeconds < 60) return `${ageSeconds}s ago`;
-  const mins = Math.floor(ageSeconds / 60);
-  const secs = ageSeconds % 60;
-  return `${mins}m ${secs}s ago`;
+  return `${Math.floor(ageSeconds / 60)}m ${ageSeconds % 60}s ago`;
 }
 
 function formatEta(etaSeconds) {
@@ -362,118 +61,166 @@ function formatEta(etaSeconds) {
 }
 
 function initials(name) {
-  return name
+  return String(name || '?')
     .split(/\s+/)
     .slice(0, 2)
     .map((s) => s[0]?.toUpperCase() || '')
     .join('');
 }
 
-function hasValidLocation(runner) {
-  return (
-    runner &&
-    runner.hasLocation !== false &&
-    Number.isFinite(runner.displayLat) &&
-    Number.isFinite(runner.displayLon)
-  );
+function hasValidLocation(r) {
+  return r && r.hasLocation !== false && Number.isFinite(r.displayLat) && Number.isFinite(r.displayLon);
 }
 
-function removeRunner(runnerId) {
-  runnersById.delete(runnerId);
-  if (markers.has(runnerId)) {
-    markers.get(runnerId).remove();
-    markers.delete(runnerId);
+function renderRouteOnce(route) {
+  if (!route || routeRendered) return;
+  routeRendered = true;
+  const openMaps = Array.isArray(route.openMaps) && route.openMaps.length > 0 ? route.openMaps : [route];
+  routeNameEl.textContent =
+    openMaps.length > 1
+      ? `${openMaps.map((m) => m.distanceLabel || `${m.totalKm}k`).join(' · ')} (${openMaps.length} maps)`
+      : `${route.name} (${route.totalKm} km)`;
+
+  const group = L.featureGroup();
+  for (const m of openMaps) {
+    if (!Array.isArray(m.points) || m.points.length < 2) continue;
+    L.polyline(m.points, {
+      color: m.color || '#ff4d00',
+      weight: m.isPrimary ? 5 : 4,
+      opacity: m.isPrimary ? 0.9 : 0.78,
+    })
+      .bindTooltip(`${m.name} (${m.distanceLabel || `${m.totalKm}k`})`, { sticky: true })
+      .addTo(group);
   }
-  if (rawMarkers.has(runnerId)) {
-    rawMarkers.get(runnerId).remove();
-    rawMarkers.delete(runnerId);
+  routeLayer = group.addTo(map);
+
+  if (route.points.length > 0) {
+    L.marker(route.points[0], {
+      icon: L.divIcon({
+        className: '',
+        html: `<div class="km-marker" style="border-color:#22c55e">START</div>`,
+        iconSize: [44, 20],
+        iconAnchor: [22, 10],
+      }),
+    }).addTo(map);
   }
-  if (selectedRunnerId === runnerId) {
-    selectedRunnerId = null;
+
+  let nextKm = 2;
+  for (let i = 1; i < route.cumulativeMeters.length; i++) {
+    if (route.cumulativeMeters[i] / 1000 >= nextKm) {
+      L.marker(route.points[i], {
+        icon: L.divIcon({
+          className: '',
+          html: `<div class="km-marker">${nextKm}k</div>`,
+          iconSize: [28, 18],
+          iconAnchor: [14, 9],
+        }),
+        interactive: false,
+      }).addTo(map);
+      nextKm += 2;
+    }
+  }
+  map.fitBounds(routeLayer.getBounds(), { padding: [40, 80] });
+}
+
+function syncMapMarkers(state) {
+  const incoming = new Set(state.runners.map((r) => r.runnerId));
+  for (const [id, m] of markers.entries()) {
+    if (!incoming.has(id)) {
+      m.remove();
+      markers.delete(id);
+    }
+  }
+  for (const [id, m] of rawMarkers.entries()) {
+    if (!incoming.has(id)) {
+      m.remove();
+      rawMarkers.delete(id);
+    }
+  }
+
+  for (const r of state.runners) {
+    if (!hasValidLocation(r)) continue;
+    const pos = [r.displayLat, r.displayLon];
+    const icon = L.divIcon({
+      className: '',
+      html: `<div class="runner-marker-pin" style="background:${r.color}">${r.name} · ${r.distanceKm.toFixed(1)}k</div>`,
+      iconSize: [110, 28],
+      iconAnchor: [55, 14],
+    });
+
+    if (markers.has(r.runnerId)) {
+      markers.get(r.runnerId).setLatLng(pos).setIcon(icon);
+    } else {
+      const m = L.marker(pos, { icon }).addTo(map);
+      m.on('click', () => {
+        vm.selectRunner(r.runnerId);
+        map.setView(pos, 15, { animate: true });
+      });
+      markers.set(r.runnerId, m);
+    }
+
+    if (Number.isFinite(r.rawLat) && Number.isFinite(r.rawLon)) {
+      const rawPos = [r.rawLat, r.rawLon];
+      let rawM = rawMarkers.get(r.runnerId);
+      if (!rawM) {
+        rawM = L.circleMarker(rawPos, {
+          radius: 5,
+          color: '#ffffff',
+          weight: 1.5,
+          fillColor: r.color,
+          fillOpacity: 0.65,
+        });
+        rawMarkers.set(r.runnerId, rawM);
+      } else {
+        rawM.setLatLng(rawPos);
+      }
+      if (state.showRawGps && !map.hasLayer(rawM)) rawM.addTo(map);
+      if (!state.showRawGps && map.hasLayer(rawM)) rawM.remove();
+    }
+
+    if (state.selectedRunnerId === r.runnerId) {
+      map.panTo(pos, { animate: true });
+    }
   }
 }
 
-function upsertRunner(runner) {
-  runnersById.set(runner.runnerId, runner);
-
-  if (!hasValidLocation(runner)) {
+function render(state) {
+  if (state.unauthorized) {
+    stopWatch();
+    window.location.href = '/login?next=/';
     return;
   }
 
-  const pos = [runner.displayLat, runner.displayLon];
-  const label = `${runner.name} · ${runner.distanceKm.toFixed(1)}k`;
-  const icon = L.divIcon({
-    className: '',
-    html: `<div class="runner-marker-pin" style="background:${runner.color}">${label}</div>`,
-    iconSize: [110, 28],
-    iconAnchor: [55, 14],
-  });
+  renderRouteOnce(state.route);
 
-  if (markers.has(runner.runnerId)) {
-    const m = markers.get(runner.runnerId);
-    m.setLatLng(pos);
-    m.setIcon(icon);
+  badgeEl.textContent = state.connected ? 'Live' : 'Reconnecting…';
+  badgeEl.className = state.connected ? 'badge badge-live' : 'badge badge-connecting';
+
+  btnRaw.textContent = `GPS Dots: ${state.showRawGps ? 'On' : 'Off'}`;
+  btnRaw.classList.toggle('active', state.showRawGps);
+
+  btnShareLocation.classList.toggle('tracking', state.trackingActive);
+  gpsBtnLabelEl.textContent = state.trackingActive ? 'Stop GPS' : 'Share Location';
+
+  gpsStatusTextEl.textContent = state.gpsMessage || '';
+  gpsBannerEl.classList.toggle('error', state.gpsError);
+  gpsBannerEl.classList.toggle('hidden', !state.gpsMessage);
+
+  if (state.bannerRun) {
+    runJoinTitleEl.textContent = `${state.bannerRun.name}${state.bannerRun.distanceLabel ? ` (${state.bannerRun.distanceLabel})` : ''}`;
+    runJoinSubEl.textContent = 'Tap to subscribe and choose your tracked devices';
+    runJoinCtaEl.href = `/join/${encodeURIComponent(state.bannerRun.inviteCode)}`;
+    runJoinBannerEl.classList.remove('hidden');
+    document.body.classList.add('has-join-banner');
   } else {
-    const m = L.marker(pos, { icon }).addTo(map);
-    m.on('click', () => focusRunner(runner.runnerId));
-    markers.set(runner.runnerId, m);
+    runJoinBannerEl.classList.add('hidden');
+    document.body.classList.remove('has-join-banner');
   }
 
-  if (Number.isFinite(runner.rawLat) && Number.isFinite(runner.rawLon)) {
-    const rawPos = [runner.rawLat, runner.rawLon];
-    if (rawMarkers.has(runner.runnerId)) {
-      rawMarkers.get(runner.runnerId).setLatLng(rawPos);
-    } else {
-      const rawM = L.circleMarker(rawPos, {
-        radius: 5,
-        color: '#ffffff',
-        weight: 1.5,
-        fillColor: runner.color,
-        fillOpacity: 0.65,
-      });
-      if (showRawGps) rawM.addTo(map);
-      rawMarkers.set(runner.runnerId, rawM);
-    }
-  }
+  syncMapMarkers(state);
 
-  if (selectedRunnerId === runner.runnerId) {
-    map.panTo(pos, { animate: true });
-  }
-}
-
-function applySnapshot(runners) {
-  const incomingIds = new Set(runners.map((r) => r.runnerId));
-  for (const existingId of Array.from(runnersById.keys())) {
-    if (!incomingIds.has(existingId)) {
-      removeRunner(existingId);
-    }
-  }
-  for (const r of runners) {
-    upsertRunner(r);
-  }
-  renderRunnerList();
-}
-
-function focusRunner(runnerId) {
-  selectedRunnerId = runnerId;
-  const r = runnersById.get(runnerId);
-  if (hasValidLocation(r)) {
-    map.setView([r.displayLat, r.displayLon], 15, { animate: true });
-  }
-  renderRunnerList();
-}
-
-function renderRunnerList() {
-  const list = Array.from(runnersById.values()).sort((a, b) => {
-    const aHas = hasValidLocation(a);
-    const bHas = hasValidLocation(b);
-    if (aHas !== bHas) return aHas ? -1 : 1;
-    if (aHas && bHas) return b.distanceKm - a.distanceKm;
-    return a.name.localeCompare(b.name);
-  });
-  runnerCountEl.textContent = String(list.length);
-
-  if (list.length === 0) {
+  runnerCountEl.textContent = String(state.runners.length);
+  if (state.runners.length === 0) {
     runnerListEl.innerHTML = `
       <div class="empty-state">
         No runners on the course yet.<br />
@@ -482,19 +229,15 @@ function renderRunnerList() {
     return;
   }
 
-  runnerListEl.innerHTML = list
+  runnerListEl.innerHTML = state.runners
     .map((r) => {
-      const selectedClass = r.runnerId === selectedRunnerId ? 'selected' : '';
       const hasLoc = hasValidLocation(r);
-      const modeTag = r.interpolated ? 'estimated' : 'live';
       const eta = formatEta(r.etaSeconds);
       const metaText = hasLoc
-        ? `Updated ${formatAge(r.ageSeconds)} · ${modeTag}${eta ? ` · ${eta}` : ''}`
+        ? `Updated ${formatAge(r.ageSeconds)} · ${r.interpolated ? 'estimated' : 'live'}${eta ? ` · ${eta}` : ''}`
         : 'Waiting for location…';
-      const distanceText = hasLoc ? `${r.distanceKm.toFixed(2)} km` : '-- km';
-      const paceText = hasLoc ? formatPace(r.paceSecPerKm) : 'Locating…';
       return `
-        <div class="runner-card ${selectedClass}" data-id="${r.runnerId}">
+        <div class="runner-card ${r.runnerId === state.selectedRunnerId ? 'selected' : ''}" data-id="${r.runnerId}">
           <div class="runner-dot" style="background:${r.color}">${initials(r.name)}</div>
           <div class="runner-main">
             <div class="runner-name">
@@ -504,97 +247,142 @@ function renderRunnerList() {
             <div class="runner-meta">${metaText}</div>
           </div>
           <div class="runner-stats">
-            <div class="runner-km">${distanceText}</div>
-            <div class="runner-pace">${paceText}</div>
+            <div class="runner-km">${hasLoc ? `${r.distanceKm.toFixed(2)} km` : '-- km'}</div>
+            <div class="runner-pace">${hasLoc ? formatPace(r.paceSecPerKm) : 'Locating…'}</div>
           </div>
         </div>`;
     })
     .join('');
 
-  for (const card of runnerListEl.querySelectorAll('.runner-card')) {
-    card.addEventListener('click', () => focusRunner(card.dataset.id));
-  }
-}
-
-async function initRoute() {
-  const res = await fetch('/api/route');
-  const route = await res.json();
-  const openMaps = Array.isArray(route.openMaps) && route.openMaps.length > 0 ? route.openMaps : [route];
-
-  if (openMaps.length > 1) {
-    routeNameEl.textContent = `${openMaps.map((m) => m.distanceLabel || `${m.totalKm}k`).join(' · ')} (${openMaps.length} maps)`;
-  } else {
-    routeNameEl.textContent = `${route.name} (${route.totalKm} km)`;
-  }
-
-  const group = L.featureGroup();
-  for (const m of openMaps) {
-    if (!Array.isArray(m.points) || m.points.length < 2) continue;
-    const line = L.polyline(m.points, {
-      color: m.color || '#ff4d00',
-      weight: m.isPrimary ? 5 : 4,
-      opacity: m.isPrimary ? 0.9 : 0.78,
-    }).bindTooltip(`${m.name} (${m.distanceLabel || `${m.totalKm}k`})`, { sticky: true });
-    line.addTo(group);
-  }
-  routeLayer = group.addTo(map);
-
-  if (route.points.length > 0) {
-    const startIcon = L.divIcon({
-      className: '',
-      html: `<div class="km-marker" style="border-color:#22c55e">START</div>`,
-      iconSize: [44, 20],
-      iconAnchor: [22, 10],
+  runnerListEl.querySelectorAll('.runner-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      const r = vm.state.runners.find((x) => x.runnerId === card.dataset.id);
+      vm.selectRunner(card.dataset.id);
+      if (hasValidLocation(r)) map.setView([r.displayLat, r.displayLon], 15, { animate: true });
     });
-    L.marker(route.points[0], { icon: startIcon }).addTo(map);
-  }
-
-  let nextKm = 2;
-  for (let i = 1; i < route.cumulativeMeters.length; i++) {
-    const km = route.cumulativeMeters[i] / 1000;
-    if (km >= nextKm) {
-      const kmIcon = L.divIcon({
-        className: '',
-        html: `<div class="km-marker">${nextKm}k</div>`,
-        iconSize: [28, 18],
-        iconAnchor: [14, 9],
-      });
-      L.marker(route.points[i], { icon: kmIcon, interactive: false }).addTo(map);
-      nextKm += 2;
-    }
-  }
-
-  map.fitBounds(routeLayer.getBounds(), { padding: [40, 80] });
+  });
 }
 
-function connectStream() {
+vm.subscribe(render);
+
+// Browser Geolocation + WakeLock wiring
+async function requestWakeLock() {
+  if (!('wakeLock' in navigator) || wakeLock) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => (wakeLock = null));
+  } catch {
+    // Best effort
+  }
+}
+
+function stopWatch() {
+  if (watchId !== null) {
+    navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+  }
+  wakeLock?.release().catch(() => {});
+  wakeLock = null;
+  vm.setTrackingState(false, '', false);
+}
+
+function startWatch() {
+  if (!('geolocation' in navigator)) {
+    vm.setTrackingState(false, 'Geolocation is not supported by this browser.', true);
+    return;
+  }
+  if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+    vm.setTrackingState(false, 'Mobile browsers require HTTPS (or localhost) for GPS access.', true);
+    return;
+  }
+  if (watchId !== null) return;
+
+  vm.setTrackingState(true, 'Requesting location permission…', false);
+  watchId = navigator.geolocation.watchPosition(
+    (pos) =>
+      vm.handlePosition({
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+        accuracy: pos.coords.accuracy,
+        timestamp: pos.timestamp,
+      }),
+    (err) => {
+      if (err.code === err.PERMISSION_DENIED) {
+        stopWatch();
+        vm.setTrackingState(false, 'Location permission denied. Enable location access in browser settings.', true);
+      } else {
+        vm.setTrackingState(true, 'Waiting for GPS signal…', true);
+      }
+    },
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+  );
+  requestWakeLock();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && watchId !== null) requestWakeLock();
+});
+
+if (typeof navigator.getBattery === 'function') {
+  navigator
+    .getBattery()
+    .then((bat) => {
+      const update = () => vm.setBatteryPct(Math.round(bat.level * 100));
+      update();
+      bat.addEventListener('levelchange', update);
+    })
+    .catch(() => {});
+}
+
+function openProfileModal() {
+  profileNameInput.value = vm.state.profile.name || '';
+  profileBibInput.value = vm.state.profile.bib || '';
+  profileColorInput.value = vm.state.profile.color || '#ff4d00';
+  profileModalEl.classList.remove('hidden');
+  profileNameInput.focus();
+}
+
+btnShareLocation?.addEventListener('click', () => {
+  if (watchId !== null) return stopWatch();
+  if (!vm.state.profile.name) openProfileModal();
+  else startWatch();
+});
+
+btnEditProfile?.addEventListener('click', openProfileModal);
+btnProfileCancel?.addEventListener('click', () => profileModalEl.classList.add('hidden'));
+profileModalEl?.addEventListener('click', (ev) => {
+  if (ev.target === profileModalEl) profileModalEl.classList.add('hidden');
+});
+
+profileFormEl?.addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  if (!profileNameInput.value.trim()) return;
+  vm.saveProfile({
+    name: profileNameInput.value.trim(),
+    bib: profileBibInput.value.trim(),
+    color: profileColorInput.value,
+  });
+  profileModalEl.classList.add('hidden');
+  if (watchId === null) startWatch();
+});
+
+sheetToggleEl.addEventListener('click', () => sheetEl.classList.toggle('collapsed'));
+btnFit.addEventListener('click', () => {
+  vm.selectRunner(null);
+  if (routeLayer) map.fitBounds(routeLayer.getBounds(), { padding: [40, 80] });
+});
+btnRaw.addEventListener('click', () => vm.toggleRawGps());
+btnLogout?.addEventListener('click', async () => {
+  stopWatch();
+  await vm.logout();
+  window.location.href = '/login?next=/';
+});
+
+vm.init().then(() => {
   const es = new EventSource('/api/stream');
-
-  es.onopen = () => {
-    badgeEl.textContent = 'Live';
-    badgeEl.className = 'badge badge-live';
-  };
-
-  es.onerror = () => {
-    badgeEl.textContent = 'Reconnecting…';
-    badgeEl.className = 'badge badge-connecting';
-  };
-
-  es.addEventListener('snapshot', (ev) => {
-    const data = JSON.parse(ev.data);
-    applySnapshot(data.runners);
-  });
-
-  es.addEventListener('tick', (ev) => {
-    const data = JSON.parse(ev.data);
-    applySnapshot(data.runners);
-  });
-
-  es.addEventListener('runner_update', (ev) => {
-    const runner = JSON.parse(ev.data);
-    upsertRunner(runner);
-    renderRunnerList();
-  });
-}
-
-initRoute().then(connectStream);
+  es.onopen = () => vm.setConnected(true);
+  es.onerror = () => vm.setConnected(false);
+  es.addEventListener('snapshot', (ev) => vm.applySnapshot(JSON.parse(ev.data).runners));
+  es.addEventListener('tick', (ev) => vm.applySnapshot(JSON.parse(ev.data).runners));
+  es.addEventListener('runner_update', (ev) => vm.upsertRunner(JSON.parse(ev.data)));
+});

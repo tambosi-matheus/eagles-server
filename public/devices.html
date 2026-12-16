@@ -6,32 +6,33 @@
     <meta name="theme-color" content="#0A0A0A" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/png" href="/eagles-icon.png" />
-    <link rel="apple-touch-icon" href="/eagles-icon.png" />
-    <title>Runners · Eagles Run Club</title>
+    <title>My Devices · Eagles Run Club</title>
     <link rel="stylesheet" href="/devices.css" />
     <link rel="stylesheet" href="/nav.css" />
+    <link rel="stylesheet" href="/runs.css" />
   </head>
   <body>
     <header class="topbar">
       <div class="topbar-title">
         <img src="/eagles-icon.png" alt="Eagles Run Club" style="width:28px;height:28px;border-radius:50%;object-fit:cover;flex-shrink:0;" />
-        <span>Runners</span>
-        <span id="status-badge" class="badge badge-live">Live GPS</span>
+        <span>My Devices</span>
+        <span id="status-badge" class="badge badge-live">0 Devices</span>
       </div>
       <div class="topbar-actions">
         <nav class="topbar-nav" aria-label="Primary">
           <a href="/" class="icon-btn">Live</a>
-          <a href="/map" class="icon-btn">Maps</a>
-          <a href="/devices" class="icon-btn active" aria-current="page">Runners</a>
+          <a href="/runs" class="icon-btn">Runs</a>
+          <a href="/devices" class="icon-btn active" aria-current="page">Devices</a>
         </nav>
         <button id="btn-logout" class="icon-btn" type="button">Sign Out</button>
       </div>
     </header>
 
-    <main class="container">
+    <main class="container runs-container">
       <div id="alert-box" class="alert hidden" role="alert"></div>
 
-      <section id="route-session-card" class="route-session-card">
+      <!-- ADM Only: Route Clock Session -->
+      <section id="route-session-card" class="route-session-card hidden">
         <div class="route-session-info">
           <strong id="route-session-title">Route Not Started</strong>
           <span id="route-session-sub" class="muted">
@@ -39,20 +40,53 @@
           </span>
         </div>
         <div class="route-session-actions">
-          <button id="btn-begin-route" class="btn btn-begin" type="button">
-            Begin Tracking
-          </button>
-          <button id="btn-end-route" class="btn btn-danger hidden" type="button">
-            End Route
-          </button>
+          <button id="btn-begin-route" class="btn btn-begin" type="button">Begin Tracking</button>
+          <button id="btn-end-route" class="btn btn-danger hidden" type="button">End Route</button>
         </div>
       </section>
 
+      <!-- Add Device Card -->
+      <section class="panel-card">
+        <div class="run-head">
+          <div>
+            <h2>Add a Device</h2>
+            <p class="muted">Register as many devices as you want and choose which ones to track per run.</p>
+          </div>
+          <button id="btn-register-this-phone" class="btn btn-primary btn-sm" type="button">
+            + This Phone
+          </button>
+        </div>
+        <form id="add-device-form" class="form-grid">
+          <div class="row-2">
+            <label>
+              Device Label
+              <input id="dev-label" type="text" placeholder="e.g. POCO F5" required />
+            </label>
+            <label>
+              Default Shown Name
+              <input id="dev-shown-name" type="text" placeholder="e.g. Matheus" required />
+            </label>
+          </div>
+          <div class="row-2">
+            <label>
+              Bib # (optional)
+              <input id="dev-bib" type="text" placeholder="e.g. 1042" />
+            </label>
+            <label>
+              Pin Color
+              <input id="dev-color" type="color" value="#ff4d00" />
+            </label>
+          </div>
+          <button class="btn btn-primary" type="submit">Add Device</button>
+        </form>
+      </section>
+
+      <!-- User's Registered Devices -->
       <section id="device-list" class="device-list">
-        <div class="empty-state">Loading active runners…</div>
+        <div class="empty-state">Loading your devices…</div>
       </section>
     </main>
 
-    <script src="/devices.js"></script>
+    <script type="module" src="/devices.js"></script>
   </body>
 </html>

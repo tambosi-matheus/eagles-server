@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0A0A0A" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/png" href="/eagles-icon.png" />
+    <title>Runs · Eagles Run Club</title>
+    <link rel="stylesheet" href="/devices.css" />
+    <link rel="stylesheet" href="/nav.css" />
+    <link rel="stylesheet" href="/runs.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-title">
+        <img src="/eagles-icon.png" alt="Eagles Run Club" style="width:28px;height:28px;border-radius:50%;object-fit:cover;flex-shrink:0;" />
+        <span>Runs</span>
+        <span id="role-badge" class="badge badge-live">Runner</span>
+      </div>
+      <div class="topbar-actions">
+        <nav class="topbar-nav" aria-label="Primary">
+          <a href="/" class="icon-btn">Live</a>
+          <a href="/runs" class="icon-btn active" aria-current="page">Runs</a>
+          <a href="/devices" class="icon-btn">Devices</a>
+        </nav>
+        <button id="btn-logout" class="icon-btn" type="button">Sign Out</button>
+      </div>
+    </header>
+
+    <main class="container runs-container">
+      <div id="alert-box" class="alert hidden" role="alert"></div>
+
+      <!-- Join by Invite Code / QR -->
+      <section class="panel-card">
+        <form id="join-code-form" class="join-row">
+          <input id="join-code-input" type="text" placeholder="Enter run code from QR (e.g. EAGLES-9A2F)" />
+          <button class="btn btn-primary" type="submit">Join</button>
+        </form>
+      </section>
+
+      <!-- Runs List -->
+      <section id="runs-list" class="runs-list">
+        <div class="empty-state">Loading runs…</div>
+      </section>
+
+      <!-- ADM Only: Create Run + Attach Track Data -->
+      <section id="adm-create-section" class="panel-card hidden">
+        <h2>Create New Run (ADM)</h2>
+        <p class="muted">Create a run, attach a GPX/JSON track (or choose a saved route), and share its QR code.</p>
+        <form id="create-run-form" class="form-grid">
+          <label>
+            Run Name
+            <input id="run-name" type="text" placeholder="e.g. Maratona de Curitiba 2026" required />
+          </label>
+          <div class="row-2">
+            <label>
+              Distance
+              <input id="run-distance" type="text" placeholder="e.g. 42k, 21k, 10k" />
+            </label>
+            <label>
+              Date
+              <input id="run-date" type="date" />
+            </label>
+          </div>
+          <label>
+            Saved Track
+            <select id="run-map-select"></select>
+          </label>
+          <label>
+            Or Upload New Track (.gpx / .json)
+            <input id="run-track-file" type="file" accept=".gpx,.json,.geojson" />
+          </label>
+          <label class="check-row">
+            <input id="run-banner" type="checkbox" checked />
+            <span>Show "Join Run" banner in the app</span>
+          </label>
+          <button id="btn-create-run" class="btn btn-primary" type="submit">Create Run &amp; Generate QR</button>
+        </form>
+      </section>
+    </main>
+
+    <!-- Subscribe to Run Modal -->
+    <div id="sub-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <form id="sub-form" class="modal-card">
+        <h2 id="sub-modal-title">Subscribe to Run</h2>
+        <p id="sub-modal-sub" class="muted"></p>
+
+        <label>
+          Shown Name on Map
+          <input id="sub-shown-name" type="text" maxlength="60" placeholder="Your name on the map" required />
+        </label>
+        <div class="row-2">
+          <label>
+            Bib # (optional)
+            <input id="sub-bib" type="text" maxlength="16" placeholder="1042" />
+          </label>
+          <label>
+            Pin Color
+            <input id="sub-color" type="color" value="#ff4d00" />
+          </label>
+        </div>
+
+        <div class="device-picker">
+          <div class="device-picker-head">
+            <span>Devices to Track</span>
+            <button id="btn-quick-add-phone" class="link-btn" type="button">+ Add This Phone</button>
+          </div>
+          <div id="sub-device-list" class="device-checkboxes"></div>
+        </div>
+
+        <div class="modal-actions">
+          <button id="btn-sub-cancel" class="btn btn-sm" type="button">Cancel</button>
+          <button class="btn btn-primary btn-sm" type="submit">Save Subscription</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- QR Code Share Modal -->
+    <div id="qr-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="modal-card qr-card">
+        <h2 id="qr-title">Run QR Code</h2>
+        <p class="muted">Runners scan this QR code to subscribe and choose their tracked devices.</p>
+        <div class="qr-box">
+          <img id="qr-img" alt="Run Join QR Code" />
+        </div>
+        <div class="qr-code-pill" id="qr-code-text"></div>
+        <div class="modal-actions">
+          <button id="btn-qr-copy" class="btn btn-primary btn-sm" type="button">Copy Invite Link</button>
+          <button id="btn-qr-close" class="btn btn-sm" type="button">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/runs.js"></script>
+  </body>
+</html>

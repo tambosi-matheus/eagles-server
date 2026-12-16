@@ -5,3 +5,4 @@ maps/
 .DS_Store
 android/build/
 android/debug.keystore
+state/

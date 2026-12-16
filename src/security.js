@@ -95,9 +95,12 @@ export function parseCookies(cookieHeader) {
 /**
  * Create a signed stateless session token for HttpOnly cookies.
  */
-export function createSessionToken(secret, { ttlMs = DEFAULT_SESSION_TTL_MS, nowMs = Date.now() } = {}) {
+export function createSessionToken(
+  secret,
+  { ttlMs = DEFAULT_SESSION_TTL_MS, nowMs = Date.now(), claims = {} } = {}
+) {
   const payload = Buffer.from(
-    JSON.stringify({ iat: nowMs, exp: nowMs + ttlMs }),
+    JSON.stringify({ ...claims, iat: nowMs, exp: nowMs + ttlMs }),
     'utf8'
   ).toString('base64url');
   const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
@@ -105,30 +108,42 @@ export function createSessionToken(secret, { ttlMs = DEFAULT_SESSION_TTL_MS, now
 }
 
 /**
- * Verify a signed session token.
+ * Decode and verify a signed session token, returning its payload or null.
  */
-export function verifySessionToken(token, secret, { nowMs = Date.now() } = {}) {
-  if (!token || !secret || typeof token !== 'string') return false;
+export function decodeSessionToken(token, secret, { nowMs = Date.now() } = {}) {
+  if (!token || !secret || typeof token !== 'string') return null;
   const dot = token.indexOf('.');
-  if (dot <= 0) return false;
+  if (dot <= 0) return null;
 
   const payload = token.slice(0, dot);
   const sig = token.slice(dot + 1);
   const expectedSig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
-  if (!timingSafeEqualStr(sig, expectedSig)) return false;
+  if (!timingSafeEqualStr(sig, expectedSig)) return null;
 
   try {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    return Number.isFinite(parsed.exp) && parsed.exp > nowMs;
+    if (!Number.isFinite(parsed.exp) || parsed.exp <= nowMs) return null;
+    return parsed;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export function hasValidSessionCookie(req, secret) {
-  if (!secret) return false;
+/**
+ * Verify a signed session token.
+ */
+export function verifySessionToken(token, secret, { nowMs = Date.now() } = {}) {
+  return decodeSessionToken(token, secret, { nowMs }) !== null;
+}
+
+export function getSessionFromRequest(req, secret) {
+  if (!secret) return null;
   const cookies = parseCookies(req.headers.cookie);
-  return verifySessionToken(cookies[SESSION_COOKIE_NAME], secret);
+  return decodeSessionToken(cookies[SESSION_COOKIE_NAME], secret);
+}
+
+export function hasValidSessionCookie(req, secret) {
+  return getSessionFromRequest(req, secret) !== null;
 }
 
 export function buildSessionCookie(token, { secure = true, maxAgeSeconds = DEFAULT_SESSION_TTL_MS / 1000 } = {}) {

@@ -26,6 +26,51 @@ body {
   color: var(--text);
 }
 
+.run-join-banner {
+  position: fixed;
+  top: calc(58px + env(safe-area-inset-top));
+  left: 12px;
+  right: 12px;
+  max-width: 460px;
+  z-index: 980;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(20, 20, 20, 0.96);
+  border: 1px solid var(--accent);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(10px);
+}
+
+.run-join-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.run-join-text strong {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.run-join-text span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.has-join-banner .map-floating-actions {
+  top: calc(122px + env(safe-area-inset-top));
+}
+
+.has-join-banner .gps-banner {
+  top: calc(168px + env(safe-area-inset-top));
+}
+
 .map-floating-actions {
   position: fixed;
   top: calc(62px + env(safe-area-inset-top));
