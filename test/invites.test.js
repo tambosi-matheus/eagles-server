@@ -12,7 +12,8 @@ test('InviteManager creates, validates, redeems, and persists member invites', (
   const im = new InviteManager({ storeFile });
   const { invite } = im.createInvite('Runner@Example.com', 'admin');
   assert.equal(invite.email, 'runner@example.com');
-  assert.ok(invite.code.startsWith('ERC-'));
+  assert.match(invite.code, /^EAGLES-\d{5}$/);
+  assert.match(invite.rawCode, /^\d{5}$/);
   assert.ok(invite.appLink.includes(invite.code));
 
   const validated = im.validateInvite(invite.code.toLowerCase());

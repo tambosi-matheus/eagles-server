@@ -5,8 +5,19 @@ import nodemailer from 'nodemailer';
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
-function makeInviteCode() {
-  return `ERC-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+const INVITE_PREFIX = 'EAGLES-';
+
+function makeRawInviteDigits() {
+  return String(crypto.randomInt(10000, 100000)); // 5 random digits
+}
+
+function stripInvitePrefix(code) {
+  const clean = String(code || '').trim().toUpperCase();
+  return clean.startsWith(INVITE_PREFIX) ? clean.slice(INVITE_PREFIX.length) : clean;
+}
+
+function formatInviteCode(raw) {
+  return `${INVITE_PREFIX}${raw}`;
 }
 
 function normalizeEmail(email) {
@@ -32,8 +43,9 @@ export class InviteManager {
       const raw = JSON.parse(fs.readFileSync(this.storeFile, 'utf8'));
       const list = Array.isArray(raw.invites) ? raw.invites : [];
       for (const inv of list) {
-        if (inv && inv.code) {
-          this.invites.set(inv.code.toUpperCase(), inv);
+        const raw = stripInvitePrefix(inv?.rawCode || inv?.code);
+        if (inv && raw) {
+          this.invites.set(raw, { ...inv, rawCode: raw });
         }
       }
     } catch {
@@ -44,11 +56,22 @@ export class InviteManager {
   _save() {
     if (!this.storeFile) return;
     fs.mkdirSync(path.dirname(this.storeFile), { recursive: true });
+    // Persist only the raw random digits (no prefix) in the store
+    const records = Array.from(this.invites.values()).map(({ code: _ignored, ...rest }) => rest);
     fs.writeFileSync(
       this.storeFile,
-      JSON.stringify({ invites: Array.from(this.invites.values()) }, null, 2),
+      JSON.stringify({ invites: records }, null, 2),
       'utf8'
     );
+  }
+
+  _toPublic(inv) {
+    const code = formatInviteCode(inv.rawCode);
+    return {
+      ...inv,
+      code,
+      ...this.buildLinks(code),
+    };
   }
 
   buildLinks(code) {
@@ -64,10 +87,10 @@ export class InviteManager {
       throw new Error('Please enter a valid email address.');
     }
 
-    const code = makeInviteCode();
+    const rawCode = makeRawInviteDigits();
     const now = Date.now();
     const invite = {
-      code,
+      rawCode,
       email: cleanEmail,
       createdBy,
       createdAt: now,
@@ -75,38 +98,38 @@ export class InviteManager {
       usedAt: null,
       usedBy: null,
     };
-    this.invites.set(code, invite);
+    this.invites.set(rawCode, invite);
     this._save();
     return {
-      invite: { ...invite, ...this.buildLinks(code) },
+      invite: this._toPublic(invite),
     };
   }
 
   validateInvite(code) {
-    const clean = String(code || '').trim().toUpperCase();
-    if (!clean) throw new Error('Invite code is required.');
-    const inv = this.invites.get(clean);
+    const raw = stripInvitePrefix(code);
+    if (!raw) throw new Error('Invite code is required.');
+    const inv = this.invites.get(raw);
     if (!inv) throw new Error('Invalid invite code.');
     if (inv.usedAt) throw new Error('This invite has already been used.');
     if (inv.expiresAt && Date.now() > inv.expiresAt) {
       throw new Error('This invite has expired.');
     }
-    return { ...inv, ...this.buildLinks(inv.code) };
+    return this._toPublic(inv);
   }
 
   markUsed(code, userId) {
-    const clean = String(code || '').trim().toUpperCase();
-    const inv = this.invites.get(clean);
+    const raw = stripInvitePrefix(code);
+    const inv = this.invites.get(raw);
     if (!inv) return null;
     inv.usedAt = Date.now();
     inv.usedBy = userId;
     this._save();
-    return { ...inv, ...this.buildLinks(inv.code) };
+    return this._toPublic(inv);
   }
 
   listInvites() {
     return Array.from(this.invites.values())
-      .map((inv) => ({ ...inv, ...this.buildLinks(inv.code) }))
+      .map((inv) => this._toPublic(inv))
       .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   }
 }
