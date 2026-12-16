@@ -7,7 +7,7 @@
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/png" href="/eagles-icon.png" />
     <link rel="apple-touch-icon" href="/eagles-icon.png" />
-    <title>Live Tracking · Eagles Run Club</title>
+    <title>Runners · Eagles Run Club</title>
     <link rel="stylesheet" href="/devices.css" />
     <link rel="stylesheet" href="/nav.css" />
   </head>
@@ -15,29 +15,20 @@
     <header class="topbar">
       <div class="topbar-title">
         <img src="/eagles-icon.png" alt="Eagles Run Club" style="width:28px;height:28px;border-radius:50%;object-fit:cover;flex-shrink:0;" />
-        <span>Live Tracking</span>
-        <span id="status-badge" class="badge badge-connecting">Connecting…</span>
+        <span>Runners</span>
+        <span id="status-badge" class="badge badge-live">Live GPS</span>
       </div>
       <div class="topbar-actions">
         <nav class="topbar-nav" aria-label="Primary">
           <a href="/" class="icon-btn">Live</a>
           <a href="/map" class="icon-btn">Maps</a>
-          <a href="/devices" class="icon-btn active" aria-current="page">Devices</a>
-          <a href="/auth" class="icon-btn">Auth</a>
+          <a href="/devices" class="icon-btn active" aria-current="page">Runners</a>
         </nav>
         <button id="btn-logout" class="icon-btn" type="button">Sign Out</button>
       </div>
     </header>
 
     <main class="container">
-      <div id="auth-warning" class="warning-banner hidden" role="alert">
-        <div class="warning-content">
-          <strong>Google sign-in required</strong>
-          <span>Location updates are paused until the Google account is signed in again.</span>
-        </div>
-        <a href="/auth" class="btn btn-warning">Sign in</a>
-      </div>
-
       <div id="alert-box" class="alert hidden" role="alert"></div>
 
       <section id="route-session-card" class="route-session-card">
@@ -48,32 +39,17 @@
           </span>
         </div>
         <div class="route-session-actions">
-          <button id="btn-begin-route" class="btn btn-begin" type="button" disabled>
+          <button id="btn-begin-route" class="btn btn-begin" type="button">
             Begin Tracking
           </button>
-          <button id="btn-end-route" class="btn btn-danger hidden" type="button" disabled>
+          <button id="btn-end-route" class="btn btn-danger hidden" type="button">
             End Route
           </button>
         </div>
       </section>
 
-      <section class="summary-bar">
-        <div class="summary-text">
-          <strong id="status-summary">Paused</strong>
-          <span id="status-sub" class="muted">No devices active</span>
-        </div>
-        <div class="summary-actions">
-          <button id="btn-start-all" class="btn btn-primary" type="button" disabled>
-            Track All
-          </button>
-          <button id="btn-stop-all" class="btn btn-danger" type="button" disabled>
-            Stop All
-          </button>
-        </div>
-      </section>
-
       <section id="device-list" class="device-list">
-        <div class="empty-state">Loading devices…</div>
+        <div class="empty-state">Loading active runners…</div>
       </section>
     </main>
 

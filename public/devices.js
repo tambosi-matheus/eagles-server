@@ -1,25 +1,16 @@
 const statusBadgeEl = document.getElementById('status-badge');
-const authWarningEl = document.getElementById('auth-warning');
 const alertBoxEl = document.getElementById('alert-box');
 const routeSessionCardEl = document.getElementById('route-session-card');
 const routeSessionTitleEl = document.getElementById('route-session-title');
 const routeSessionSubEl = document.getElementById('route-session-sub');
 const btnBeginRoute = document.getElementById('btn-begin-route');
 const btnEndRoute = document.getElementById('btn-end-route');
-const statusSummaryEl = document.getElementById('status-summary');
-const statusSubEl = document.getElementById('status-sub');
-const btnStartAll = document.getElementById('btn-start-all');
-const btnStopAll = document.getElementById('btn-stop-all');
 const btnLogout = document.getElementById('btn-logout');
 const deviceListEl = document.getElementById('device-list');
 
 let state = {
-  active: false,
-  devices: [],
-  knownDevices: [],
-  auth: { authenticated: null, reason: null },
+  runners: [],
   routeSession: { started: false, startedAt: null, elapsedSeconds: 0 },
-  scraperConnected: false,
 };
 let mapState = {
   primaryMapId: null,
@@ -55,40 +46,11 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
-function isDeviceActive(device) {
-  if (!state.active) return false;
-  if (state.devices === null) return true;
-  if (!Array.isArray(state.devices)) return false;
-
-  const activeSet = new Set(state.devices.map((d) => String(d).trim().toLowerCase()));
-  return [device.runnerId, device.deviceName, device.name].some(
-    (field) => field && activeSet.has(String(field).trim().toLowerCase())
-  );
-}
-
-function getActiveDeviceIds() {
-  return state.knownDevices.filter((d) => isDeviceActive(d)).map((d) => d.runnerId);
-}
-
-const INTERVAL_OPTIONS = [
-  { value: 15, label: '15 sec' },
-  { value: 30, label: '30 sec' },
-  { value: 60, label: '1 min' },
-  { value: 120, label: '2 min' },
-  { value: 300, label: '5 min' },
-];
-
-function formatIntervalLabel(seconds) {
-  if (seconds < 60) return `${seconds} sec`;
-  if (seconds % 60 === 0) {
-    const mins = seconds / 60;
-    return `${mins} min`;
-  }
-  return `${seconds} sec`;
-}
-
 function renderBatteryBadge(device) {
-  const hasPct = device.batteryPct !== null && device.batteryPct !== undefined && Number.isFinite(Number(device.batteryPct));
+  const hasPct =
+    device.batteryPct !== null &&
+    device.batteryPct !== undefined &&
+    Number.isFinite(Number(device.batteryPct));
   const status = device.batteryStatus || null;
 
   if (hasPct) {
@@ -96,18 +58,10 @@ function renderBatteryBadge(device) {
     const levelClass = pct <= 15 ? 'battery-critical' : pct <= 30 ? 'battery-low' : 'battery-ok';
     return `<span class="battery-pill ${levelClass}" title="Battery level">${pct}%</span>`;
   }
-
-  if (status === 'critical') {
-    return '<span class="battery-pill battery-critical" title="Battery critical">Battery Critical</span>';
-  }
-  if (status === 'low') {
-    return '<span class="battery-pill battery-low" title="Low battery">Low Battery</span>';
-  }
-  if (status === 'ok') {
-    return '<span class="battery-pill battery-ok" title="Battery OK">Battery OK</span>';
-  }
-
-  return '<span class="battery-pill battery-unknown" title="Battery not reported yet">Battery --</span>';
+  if (status === 'critical') return '<span class="battery-pill battery-critical">Battery Critical</span>';
+  if (status === 'low') return '<span class="battery-pill battery-low">Low Battery</span>';
+  if (status === 'ok') return '<span class="battery-pill battery-ok">Battery OK</span>';
+  return '';
 }
 
 function renderRouteSelect(device) {
@@ -130,32 +84,6 @@ function renderRouteSelect(device) {
           .map(
             (m) =>
               `<option value="${escapeHtml(m.id)}" ${assignedId === m.id ? 'selected' : ''}>${escapeHtml(m.name)} (${escapeHtml(m.distanceLabel)})</option>`
-          )
-          .join('')}
-      </select>
-    </label>`;
-}
-
-function renderIntervalSelect(device) {
-  const current = Number(device.pollIntervalSeconds) || 30;
-  const options = [...INTERVAL_OPTIONS];
-  if (!options.some((o) => o.value === current)) {
-    options.push({ value: current, label: formatIntervalLabel(current) });
-    options.sort((a, b) => a.value - b.value);
-  }
-  return `
-    <label class="device-rate-row">
-      <span>Update every</span>
-      <select
-        class="interval-select"
-        data-interval-id="${escapeHtml(device.runnerId)}"
-        aria-label="Update rate for ${escapeHtml(device.name)}"
-        ${busy ? 'disabled' : ''}
-      >
-        ${options
-          .map(
-            (opt) =>
-              `<option value="${opt.value}" ${opt.value === current ? 'selected' : ''}>${escapeHtml(opt.label)}</option>`
           )
           .join('')}
       </select>
@@ -194,55 +122,24 @@ function render() {
       'Press Begin Tracking when the run starts to track distance from 0 km';
     btnBeginRoute.classList.remove('hidden');
     btnEndRoute.classList.add('hidden');
-    btnBeginRoute.disabled = busy || (state.knownDevices || []).length === 0;
+    btnBeginRoute.disabled = busy;
   }
 
-  const authBroken = state.scraperConnected && state.auth && state.auth.authenticated === false;
-  authWarningEl.classList.toggle('hidden', !authBroken);
+  const runners = state.runners || [];
+  statusBadgeEl.textContent = `${runners.length} ${runners.length === 1 ? 'Runner' : 'Runners'}`;
+  statusBadgeEl.className = runners.length > 0 ? 'badge badge-live' : 'badge badge-connecting';
 
-  if (authBroken) {
-    statusBadgeEl.textContent = 'Sign-in Needed';
-    statusBadgeEl.className = 'badge badge-connecting';
-  } else if (state.scraperConnected) {
-    statusBadgeEl.textContent = 'Online';
-    statusBadgeEl.className = 'badge badge-live';
-  } else {
-    statusBadgeEl.textContent = 'Offline';
-    statusBadgeEl.className = 'badge badge-connecting';
-  }
-
-  const known = state.knownDevices || [];
-  const activeCount = known.filter((d) => isDeviceActive(d)).length;
-
-  if (state.active) {
-    statusSummaryEl.textContent = 'Tracking Active';
-    statusSubEl.textContent =
-      known.length > 0
-        ? `${activeCount} of ${known.length} ${known.length === 1 ? 'device' : 'devices'} active`
-        : 'Tracking in progress';
-  } else {
-    statusSummaryEl.textContent = 'Paused';
-    statusSubEl.textContent =
-      known.length > 0
-        ? 'Turn on a device to start live tracking'
-        : 'Waiting for devices to come online';
-  }
-
-  btnStartAll.disabled = busy || known.length === 0 || (state.active && activeCount === known.length);
-  btnStopAll.disabled = busy || !state.active;
-
-  if (known.length === 0) {
+  if (runners.length === 0) {
     deviceListEl.innerHTML = `
       <div class="empty-state">
-        No devices available right now.<br />
-        Please check back in a moment.
+        No runners sharing GPS yet.<br />
+        Open the <a href="/" style="color:#ff4d00;font-weight:700;">Live Map</a> on your phone and tap <strong>Share Location</strong>.
       </div>`;
     return;
   }
 
-  deviceListEl.innerHTML = known
+  deviceListEl.innerHTML = runners
     .map((device) => {
-      const checked = isDeviceActive(device);
       const isEditing = editingRunnerId === device.runnerId;
       const titleBlock = isEditing
         ? `
@@ -273,7 +170,7 @@ function render() {
           </div>`;
 
       return `
-        <div class="device-card ${checked ? 'active' : ''}">
+        <div class="device-card active">
           <div class="device-avatar" style="background:${escapeHtml(device.color)}">
             ${escapeHtml(initials(device.name))}
           </div>
@@ -283,42 +180,29 @@ function render() {
               <span class="device-meta">${escapeHtml(device.deviceName)}</span>
               ${renderBatteryBadge(device)}
             </div>
-            ${renderIntervalSelect(device)}
             ${renderRouteSelect(device)}
           </div>
-          <label class="switch" aria-label="Toggle tracking for ${escapeHtml(device.name)}">
-            <input
-              type="checkbox"
-              data-runner-id="${escapeHtml(device.runnerId)}"
-              ${checked ? 'checked' : ''}
-              ${busy ? 'disabled' : ''}
-            />
-            <span class="slider"></span>
-          </label>
+          <button
+            type="button"
+            class="btn btn-danger btn-sm remove-runner-btn"
+            data-remove-id="${escapeHtml(device.runnerId)}"
+            ${busy ? 'disabled' : ''}
+          >
+            Remove
+          </button>
         </div>`;
     })
     .join('');
 
-  for (const input of deviceListEl.querySelectorAll('input[type="checkbox"]')) {
-    input.addEventListener('change', (ev) => {
-      const runnerId = ev.target.dataset.runnerId;
-      toggleDevice(runnerId, ev.target.checked);
-    });
-  }
-
-  for (const select of deviceListEl.querySelectorAll('.interval-select:not(.route-select)')) {
-    select.addEventListener('change', (ev) => {
-      const runnerId = ev.target.dataset.intervalId;
-      const intervalSeconds = Number(ev.target.value);
-      saveDeviceInterval(runnerId, intervalSeconds);
-    });
-  }
-
   for (const select of deviceListEl.querySelectorAll('.route-select')) {
     select.addEventListener('change', (ev) => {
-      const runnerId = ev.target.dataset.routeId;
-      const mapId = ev.target.value || null;
-      saveDeviceRoute(runnerId, mapId);
+      saveDeviceRoute(ev.target.dataset.routeId, ev.target.value || null);
+    });
+  }
+
+  for (const btn of deviceListEl.querySelectorAll('.remove-runner-btn')) {
+    btn.addEventListener('click', () => {
+      removeRunner(btn.dataset.removeId);
     });
   }
 
@@ -360,17 +244,16 @@ function render() {
 async function fetchStatus() {
   if (busy || editingRunnerId) return;
   try {
-    const [scraperRes, mapsRes] = await Promise.all([
-      fetch('/api/scraper', { cache: 'no-store' }),
+    const [runnersRes, mapsRes] = await Promise.all([
+      fetch('/api/runners', { cache: 'no-store' }),
       fetch('/api/maps', { cache: 'no-store' }),
     ]);
-    if (scraperRes.status === 401 || mapsRes.status === 401) {
+    if (runnersRes.status === 401 || mapsRes.status === 401) {
       window.location.href = '/login?next=/devices';
       return;
     }
-    if (!scraperRes.ok) throw new Error('status');
-    const data = await scraperRes.json();
-    state = data;
+    if (!runnersRes.ok) throw new Error('status');
+    state = await runnersRes.json();
     if (mapsRes.ok) {
       const mData = await mapsRes.json();
       mapState = {
@@ -396,73 +279,15 @@ async function saveDeviceRoute(runnerId, mapId) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ runnerId, mapId }),
     });
-    if (res.status === 401) {
-      window.location.href = '/login?next=/devices';
-      return;
-    }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.error || 'Could not update device route.');
-    }
+    if (!res.ok) throw new Error(data.error || 'Could not update runner route.');
     mapState = {
       primaryMapId: data.primaryMapId || mapState.primaryMapId,
       maps: data.maps || mapState.maps,
       deviceMaps: data.deviceMaps || {},
     };
   } catch (err) {
-    showError(err.message || 'Could not update device route.');
-  } finally {
-    busy = false;
-    render();
-  }
-}
-
-async function sendCommand(payload) {
-  busy = true;
-  showError('');
-  render();
-
-  try {
-    const res = await fetch('/api/scraper', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error('update_failed');
-    }
-    state = { ...state, ...data };
-  } catch {
-    showError('Could not update tracking. Please try again.');
-    await fetchStatus();
-  } finally {
-    busy = false;
-    render();
-  }
-}
-
-async function saveDeviceInterval(runnerId, intervalSeconds) {
-  busy = true;
-  showError('');
-  render();
-
-  try {
-    const res = await fetch('/api/scraper/interval', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ runnerId, intervalSeconds }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error('interval_failed');
-    }
-    if (Array.isArray(data.knownDevices)) {
-      state = { ...state, knownDevices: data.knownDevices };
-    }
-  } catch {
-    showError('Could not update the refresh rate. Please try again.');
-    await fetchStatus();
+    showError(err.message || 'Could not update runner route.');
   } finally {
     busy = false;
     render();
@@ -473,56 +298,44 @@ async function saveDeviceName(runnerId, name) {
   busy = true;
   showError('');
   render();
-
   try {
-    const res = await fetch('/api/scraper/rename', {
+    const res = await fetch('/api/runners/rename', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ runnerId, name }),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error('rename_failed');
-    }
-    if (Array.isArray(data.knownDevices)) {
-      state = { ...state, knownDevices: data.knownDevices };
-    }
+    if (!res.ok) throw new Error(data.error || 'Could not rename runner.');
+    if (Array.isArray(data.runners)) state.runners = data.runners;
     editingRunnerId = null;
-  } catch {
-    showError('Could not update the name. Please try again.');
+  } catch (err) {
+    showError(err.message || 'Could not rename runner.');
   } finally {
     busy = false;
     render();
   }
 }
 
-async function toggleDevice(runnerId, enabled) {
-  const currentActive = getActiveDeviceIds();
-  let nextActive;
-
-  if (enabled) {
-    nextActive = currentActive.includes(runnerId) ? currentActive : [...currentActive, runnerId];
-  } else {
-    nextActive = currentActive.filter((id) => id !== runnerId);
-  }
-
-  if (nextActive.length === 0) {
-    await sendCommand({ action: 'stop' });
-  } else {
-    await sendCommand({ action: 'start', devices: nextActive });
+async function removeRunner(runnerId) {
+  busy = true;
+  showError('');
+  render();
+  try {
+    const res = await fetch('/api/runners/remove', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ runnerId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not remove runner.');
+    if (Array.isArray(data.runners)) state.runners = data.runners;
+  } catch (err) {
+    showError(err.message || 'Could not remove runner.');
+  } finally {
+    busy = false;
+    render();
   }
 }
-
-btnStartAll.addEventListener('click', () => {
-  const allIds = state.knownDevices.map((d) => d.runnerId);
-  if (allIds.length > 0) {
-    sendCommand({ action: 'start', devices: allIds });
-  }
-});
-
-btnStopAll.addEventListener('click', () => {
-  sendCommand({ action: 'stop' });
-});
 
 async function sendRouteSessionCommand(action) {
   busy = true;
@@ -534,29 +347,19 @@ async function sendRouteSessionCommand(action) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action }),
     });
-    if (res.status === 401) {
-      window.location.href = '/login?next=/devices';
-      return;
-    }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || 'tracking_failed');
+    if (!res.ok) throw new Error(data.error || 'Could not update route tracking.');
     state = { ...state, ...data };
-  } catch {
-    showError('Could not update route tracking. Please try again.');
-    await fetchStatus();
+  } catch (err) {
+    showError(err.message || 'Could not update route tracking.');
   } finally {
     busy = false;
     render();
   }
 }
 
-btnBeginRoute?.addEventListener('click', () => {
-  sendRouteSessionCommand('start');
-});
-
-btnEndRoute?.addEventListener('click', () => {
-  sendRouteSessionCommand('stop');
-});
+btnBeginRoute?.addEventListener('click', () => sendRouteSessionCommand('start'));
+btnEndRoute?.addEventListener('click', () => sendRouteSessionCommand('stop'));
 
 setInterval(updateRouteSessionClock, 1000);
 

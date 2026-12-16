@@ -1,16 +1,12 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
-import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MapManager } from './maps.js';
 import { PasskeyManager } from './passkeys.js';
 import { RunnerStore } from './store.js';
-import { ScraperController } from './scraper-control.js';
 import { createLogger } from './logger.js';
-
-const log = createLogger('server');
 import {
   buildClearSessionCookie,
   buildSecurityHeaders,
@@ -24,11 +20,14 @@ import {
   verifyAppRequest,
 } from './security.js';
 
+const log = createLogger('server');
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
+const DEV_OPEN_AUTH = process.env.DEV_OPEN_AUTH === 'true';
 const ROUTE_FILE =
   process.env.ROUTE_FILE || path.resolve(__dirname, '../data/curitiba-route.json');
 const PUBLIC_DIR = path.resolve(__dirname, '../public');
@@ -53,11 +52,9 @@ const SESSION_SECRET =
         .update(`eagles-session:${ADMIN_PASSWORD}:${APP_API_TOKEN}:${ADMIN_SETUP_TOKEN}:${API_KEY}`)
         .digest('hex')
     : '');
-const SCRAPER_NOVNC_HOST = process.env.SCRAPER_NOVNC_HOST || 'eagles-scrapper';
-const SCRAPER_NOVNC_PORT = Number(process.env.SCRAPER_NOVNC_PORT || 6080);
 const ALLOWED_ORIGINS = (
   process.env.ALLOWED_ORIGINS ||
-  'https://eaglesrunclub.com,https://www.eaglesrunclub.com,https://eagles.boomhut.dev'
+  'https://eaglesrunclub.com,https://www.eaglesrunclub.com,https://eagles.boomhut.dev,http://localhost:3000'
 )
   .split(',')
   .map((s) => s.trim())
@@ -85,7 +82,6 @@ const mapManager = new MapManager({
   seedRouteFiles: SEED_ROUTE_FILES,
 });
 const store = new RunnerStore(mapManager);
-const scraperControl = new ScraperController();
 const passkeys = new PasskeyManager({
   storeFile: PASSKEY_STORE_FILE,
   rpName: 'Eagles Run Club Admin',
@@ -93,7 +89,7 @@ const passkeys = new PasskeyManager({
   expectedOrigins: WEBAUTHN_ORIGIN,
 });
 
-const apiLimiter = createRateLimiter({ windowMs: 60_000, max: 180 });
+const apiLimiter = createRateLimiter({ windowMs: 60_000, max: 300 });
 const loginLimiter = createRateLimiter({ windowMs: 15 * 60_000, max: 10 });
 
 function isHttpsRequest(req) {
@@ -180,11 +176,12 @@ function serveStatic(req, reqPath, res) {
   });
 }
 
-function isScraperAuthed(req) {
+function isApiKeyAuthed(req) {
   return verifyApiKey(req, API_KEY);
 }
 
 function isSessionAuthed(req) {
+  if (DEV_OPEN_AUTH) return true;
   return hasValidSessionCookie(req, SESSION_SECRET);
 }
 
@@ -193,59 +190,11 @@ function isAppAuthed(req, pathname) {
 }
 
 function canReadAppApi(req, pathname) {
-  return isAppAuthed(req, pathname) || isSessionAuthed(req) || isScraperAuthed(req);
+  return isAppAuthed(req, pathname) || isSessionAuthed(req) || isApiKeyAuthed(req);
 }
 
 function canControlAdmin(req) {
-  return isSessionAuthed(req) || isScraperAuthed(req);
-}
-
-function proxyNoVncHttp(req, res, url) {
-  if (!isSessionAuthed(req)) {
-    if (url.pathname === '/auth' || url.pathname === '/auth/' || url.pathname.endsWith('.html')) {
-      return redirectToLogin(req, res, '/auth');
-    }
-    res.writeHead(401, {
-      'Content-Type': 'text/plain; charset=utf-8',
-      ...buildSecurityHeaders(req, ALLOWED_ORIGINS),
-    });
-    res.end('Unauthorized');
-    return;
-  }
-
-  if (url.pathname === '/auth' || url.pathname === '/auth/') {
-    return serveStatic(req, '/auth.html', res);
-  }
-
-  const upstreamPath = (url.pathname.slice('/auth'.length) || '/') + url.search;
-  const proxyReq = http.request(
-    {
-      hostname: SCRAPER_NOVNC_HOST,
-      port: SCRAPER_NOVNC_PORT,
-      path: upstreamPath,
-      method: req.method,
-      headers: {
-        ...req.headers,
-        host: `${SCRAPER_NOVNC_HOST}:${SCRAPER_NOVNC_PORT}`,
-      },
-    },
-    (proxyRes) => {
-      res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
-      proxyRes.pipe(res);
-    }
-  );
-
-  proxyReq.on('error', () => {
-    if (!res.headersSent) {
-      res.writeHead(502, {
-        'Content-Type': 'text/plain; charset=utf-8',
-        ...buildSecurityHeaders(req, ALLOWED_ORIGINS),
-      });
-    }
-    res.end('Sign-in service is currently unavailable. Please try again in a moment.');
-  });
-
-  req.pipe(proxyReq);
+  return isSessionAuthed(req) || isApiKeyAuthed(req);
 }
 
 const server = http.createServer(async (req, res) => {
@@ -327,7 +276,7 @@ const server = http.createServer(async (req, res) => {
     );
   }
 
-  // Passkey status (used by /login to show Fingerprint/FaceID login & enrollment controls)
+  // Passkey status
   if (req.method === 'GET' && url.pathname === '/api/auth/passkey/status') {
     const authenticated = isSessionAuthed(req);
     return sendJson(req, res, 200, {
@@ -341,7 +290,7 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
-  // Passkey registration options (requires valid session OR ADMIN_SETUP_TOKEN)
+  // Passkey registration options
   if (req.method === 'POST' && url.pathname === '/api/auth/passkey/register/options') {
     const ip = getClientIp(req);
     const limit = loginLimiter(ip);
@@ -372,7 +321,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // Passkey registration verify (saves public key and starts an authenticated session)
+  // Passkey registration verify
   if (req.method === 'POST' && url.pathname === '/api/auth/passkey/register/verify') {
     const ip = getClientIp(req);
     const limit = loginLimiter(ip);
@@ -414,7 +363,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // Passkey login options (Fingerprint / FaceID challenge)
+  // Passkey login options
   if (req.method === 'POST' && url.pathname === '/api/auth/passkey/login/options') {
     const ip = getClientIp(req);
     const limit = loginLimiter(ip);
@@ -435,7 +384,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // Passkey login verify (verifies biometric assertion and sets HttpOnly session cookie)
+  // Passkey login verify
   if (req.method === 'POST' && url.pathname === '/api/auth/passkey/login/verify') {
     const ip = getClientIp(req);
     const limit = loginLimiter(ip);
@@ -467,7 +416,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // Health check (protected: App-to-App signed token, Web session, or Scraper key)
+  // Health check
   if (req.method === 'GET' && url.pathname === '/api/health') {
     if (!canReadAppApi(req, url.pathname)) {
       return sendJson(req, res, 401, { error: 'Unauthorized' });
@@ -479,11 +428,11 @@ const server = http.createServer(async (req, res) => {
       totalKm: Number((primary.totalMeters / 1000).toFixed(2)),
       openMapCount: mapManager.getOpenMaps().length,
       runnerCount: store.runners.size,
-      scraper: scraperControl.getStatus(),
+      routeSession: store.getRouteSession(),
     });
   }
 
-  // Full marathon route geometry + all open maps (App-to-App signed token or Web session)
+  // Full marathon route geometry + all open maps
   if (req.method === 'GET' && url.pathname === '/api/route') {
     if (!canReadAppApi(req, url.pathname)) {
       return sendJson(req, res, 401, { error: 'Unauthorized' });
@@ -491,14 +440,14 @@ const server = http.createServer(async (req, res) => {
     return sendJson(req, res, 200, mapManager.getPublicRoutePayload());
   }
 
-  // Map management: list all maps, open maps, and device assignments
+  // Map management: list all maps, open maps, and runner assignments
   if (req.method === 'GET' && url.pathname === '/api/maps') {
     if (!canReadAppApi(req, url.pathname)) {
       return sendJson(req, res, 401, { error: 'Unauthorized' });
     }
     return sendJson(req, res, 200, {
       ...mapManager.getState(),
-      knownDevices: scraperControl.knownDevices,
+      knownDevices: store.listKnownDevices(),
     });
   }
 
@@ -541,7 +490,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // Map management: toggle a map open/closed (supports multiple open maps e.g. 5k, 10k, 21k)
+  // Map management: toggle a map open/closed
   if (req.method === 'POST' && url.pathname === '/api/maps/open') {
     if (!canControlAdmin(req)) {
       return sendJson(req, res, 401, { error: 'Unauthorized' });
@@ -556,7 +505,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // Map management: assign a device/runner to a specific open map (or null for default)
+  // Map management: assign a runner to a specific open map (or null for default)
   if (req.method === 'POST' && url.pathname === '/api/maps/assign') {
     if (!canControlAdmin(req)) {
       return sendJson(req, res, 401, { error: 'Unauthorized' });
@@ -586,7 +535,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // Snapshot of all runners (App-to-App signed token or Web session)
+  // Snapshot of all runners
   if (req.method === 'GET' && url.pathname === '/api/state') {
     if (!canReadAppApi(req, url.pathname)) {
       return sendJson(req, res, 401, { error: 'Unauthorized' });
@@ -594,7 +543,7 @@ const server = http.createServer(async (req, res) => {
     return sendJson(req, res, 200, store.getSnapshot());
   }
 
-  // Live SSE stream for web map viewers (App-to-App signed token or Web session)
+  // Live SSE stream for map viewers
   if (req.method === 'GET' && url.pathname === '/api/stream') {
     if (!canReadAppApi(req, url.pathname)) {
       return sendJson(req, res, 401, { error: 'Unauthorized' });
@@ -623,20 +572,51 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // Remote browser login UI (proxied to eagles-scrapper noVNC, requires Web session)
-  if (url.pathname === '/auth' || url.pathname.startsWith('/auth/')) {
-    return proxyNoVncHttp(req, res, url);
-  }
-
-  // Scraper control status (Admin session or Scraper key)
-  if (req.method === 'GET' && url.pathname === '/api/scraper') {
-    if (!canControlAdmin(req)) {
+  // Active runners list & route session status
+  if (req.method === 'GET' && url.pathname === '/api/runners') {
+    if (!canReadAppApi(req, url.pathname)) {
       return sendJson(req, res, 401, { error: 'Unauthorized' });
     }
     return sendJson(req, res, 200, {
-      ...scraperControl.getStatus(),
+      runners: store.listKnownDevices(),
       routeSession: store.getRouteSession(),
     });
+  }
+
+  // Rename a runner
+  if (req.method === 'POST' && url.pathname === '/api/runners/rename') {
+    if (!canControlAdmin(req)) {
+      return sendJson(req, res, 401, { error: 'Unauthorized' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      const updated = store.renameRunner(body.runnerId, body.name);
+      return sendJson(req, res, 200, {
+        ok: true,
+        runner: updated,
+        runners: store.listKnownDevices(),
+      });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  // Remove a runner from live tracking
+  if (req.method === 'POST' && url.pathname === '/api/runners/remove') {
+    if (!canControlAdmin(req)) {
+      return sendJson(req, res, 401, { error: 'Unauthorized' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      const removed = store.removeRunner(body.runnerId);
+      return sendJson(req, res, 200, {
+        ok: true,
+        removed,
+        runners: store.listKnownDevices(),
+      });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
   }
 
   // Begin / End Route Tracking session (resets distance to 0m at start time for overlap disambiguation)
@@ -652,22 +632,15 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (action === 'start') {
-        // If no devices are active yet, activate all known devices so tracking begins immediately
-        const status = scraperControl.getStatus();
-        if (!status.active && status.knownDevices.length > 0) {
-          const allIds = status.knownDevices.map((d) => d.runnerId);
-          scraperControl.handleCommand({ action: 'start', devices: allIds });
-          store.syncActiveDevices(scraperControl.getActiveDevices());
-        }
         const routeSession = store.startRouteTracking(Date.now());
         log.info('POST /api/tracking', 'Route tracking started', {
           startedAt: routeSession.startedAt,
-          activeDevices: scraperControl.getActiveDevices().length,
+          runners: store.runners.size,
         });
         return sendJson(req, res, 200, {
           ok: true,
-          ...scraperControl.getStatus(),
           routeSession,
+          runners: store.listKnownDevices(),
         });
       }
 
@@ -675,150 +648,30 @@ const server = http.createServer(async (req, res) => {
       log.info('POST /api/tracking', 'Route tracking ended');
       return sendJson(req, res, 200, {
         ok: true,
-        ...scraperControl.getStatus(),
         routeSession,
+        runners: store.listKnownDevices(),
       });
     } catch (err) {
       return sendJson(req, res, 400, { error: err.message });
     }
   }
 
-  // Report scraper Google authentication status (Scraper-only X-API-Key)
-  if (req.method === 'POST' && url.pathname === '/api/scraper/status') {
-    if (!isScraperAuthed(req)) {
-      return sendJson(req, res, 401, { error: 'Unauthorized' });
-    }
-    try {
-      const body = await readJsonBody(req);
-      const auth = scraperControl.setAuthStatus(body);
-      return sendJson(req, res, 200, { ok: true, auth });
-    } catch (err) {
-      return sendJson(req, res, 400, { error: err.message });
-    }
-  }
-
-  // Register configured devices reported by eagles-scrapper (Scraper-only X-API-Key)
-  if (req.method === 'POST' && url.pathname === '/api/scraper/devices') {
-    if (!isScraperAuthed(req)) {
-      return sendJson(req, res, 401, { error: 'Unauthorized' });
-    }
-    try {
-      const body = await readJsonBody(req);
-      const devices = Array.isArray(body) ? body : body.devices;
-      const registered = scraperControl.setKnownDevices(devices);
-      store.syncActiveDevices(scraperControl.getActiveDevices());
-      return sendJson(req, res, 200, { ok: true, count: registered.length, knownDevices: registered });
-    } catch (err) {
-      return sendJson(req, res, 400, { error: err.message });
-    }
-  }
-
-  // Rename a device (Admin session or Scraper key)
-  if (req.method === 'POST' && url.pathname === '/api/scraper/rename') {
-    if (!canControlAdmin(req)) {
-      return sendJson(req, res, 401, { error: 'Unauthorized' });
-    }
-    try {
-      const body = await readJsonBody(req);
-      const updated = scraperControl.renameDevice(body.runnerId, body.name);
-      store.renameRunner(updated.runnerId, updated.name);
-      return sendJson(req, res, 200, { ok: true, ...updated });
-    } catch (err) {
-      return sendJson(req, res, 400, { error: err.message });
-    }
-  }
-
-  // Set per-device location update rate (Admin session or Scraper key)
-  if (req.method === 'POST' && url.pathname === '/api/scraper/interval') {
-    if (!canControlAdmin(req)) {
-      return sendJson(req, res, 401, { error: 'Unauthorized' });
-    }
-    try {
-      const body = await readJsonBody(req);
-      const updated = scraperControl.setDeviceInterval(body.runnerId, body.intervalSeconds);
-      return sendJson(req, res, 200, { ok: true, ...updated });
-    } catch (err) {
-      return sendJson(req, res, 400, { error: err.message });
-    }
-  }
-
-  // Scraper start/stop command endpoint (Admin session or Scraper key)
-  if (req.method === 'POST' && url.pathname === '/api/scraper') {
-    if (!canControlAdmin(req)) {
-      return sendJson(req, res, 401, { error: 'Unauthorized' });
-    }
-    try {
-      const body = await readJsonBody(req);
-      const action = body.action ?? url.searchParams.get('action') ?? undefined;
-      const devices =
-        body.devices !== undefined
-          ? body.devices
-          : url.searchParams.has('devices')
-            ? url.searchParams.get('devices')
-            : undefined;
-      const result = scraperControl.handleCommand({ action, devices });
-      store.syncActiveDevices(scraperControl.getActiveDevices());
-      return sendJson(req, res, 200, result);
-    } catch (err) {
-      return sendJson(req, res, 400, { error: err.message });
-    }
-  }
-
-  // Live SSE command stream consumed by eagles-scrapper (Scraper-only X-API-Key)
-  if (req.method === 'GET' && url.pathname === '/api/scraper/events') {
-    if (!isScraperAuthed(req)) {
-      return sendJson(req, res, 401, { error: 'Unauthorized' });
-    }
-
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-      ...buildSecurityHeaders(req, ALLOWED_ORIGINS),
-    });
-
-    const unsubscribe = scraperControl.subscribe((event, payload) => {
-      res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
-    });
-
-    res.write(`event: state\ndata: ${JSON.stringify(scraperControl.getStatus())}\n\n`);
-
-    const heartbeat = setInterval(() => {
-      res.write(': keepalive\n\n');
-    }, 25000);
-
-    req.on('close', () => {
-      clearInterval(heartbeat);
-      unsubscribe();
-    });
-    return;
-  }
-
-  // Ingest runner location pings (Scraper-only X-API-Key)
+  // Ingest runner location pings from mobile app / browser Geolocation API
   if (req.method === 'POST' && url.pathname === '/api/locations') {
-    if (!isScraperAuthed(req)) {
+    if (!canReadAppApi(req, url.pathname)) {
       return sendJson(req, res, 401, { error: 'Unauthorized' });
     }
     try {
       const body = await readJsonBody(req);
       const pings = Array.isArray(body) ? body : Array.isArray(body.pings) ? body.pings : [body];
-      const results = pings.map((p) => {
-        if (p?.runnerId && (p.batteryPct !== undefined || p.batteryStatus !== undefined)) {
-          scraperControl.updateDeviceBattery(p.runnerId, {
-            batteryPct: p.batteryPct,
-            batteryStatus: p.batteryStatus,
-          });
-        }
-        const customName = scraperControl.getDisplayName(p?.runnerId, p?.name);
-        return store.ingestPing(customName ? { ...p, name: customName } : p);
-      });
+      const results = pings.map((p) => store.ingestPing(p));
       return sendJson(req, res, 200, { accepted: results.length, runners: results });
     } catch (err) {
       return sendJson(req, res, 400, { error: err.message });
     }
   }
 
-  // Protected web UI (/, /devices, and their static assets require a valid session cookie)
+  // Protected web UI (/, /devices, /map, and static assets)
   if (req.method === 'GET') {
     if (!isSessionAuthed(req)) {
       const isPage =
@@ -845,48 +698,19 @@ const server = http.createServer(async (req, res) => {
   res.end('Method Not Allowed');
 });
 
-server.on('upgrade', (req, socket, head) => {
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  if (!url.pathname.startsWith('/auth/') || !isSessionAuthed(req)) {
-    socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-    socket.destroy();
-    return;
-  }
-
-  const upstreamPath = (url.pathname.slice('/auth'.length) || '/') + url.search;
-  const upstream = net.connect(SCRAPER_NOVNC_PORT, SCRAPER_NOVNC_HOST, () => {
-    const headerLines = [`${req.method} ${upstreamPath} HTTP/${req.httpVersion}`];
-    for (let i = 0; i < req.rawHeaders.length; i += 2) {
-      const name = req.rawHeaders[i];
-      const value = req.rawHeaders[i + 1];
-      if (name.toLowerCase() === 'host') {
-        headerLines.push(`Host: ${SCRAPER_NOVNC_HOST}:${SCRAPER_NOVNC_PORT}`);
-      } else {
-        headerLines.push(`${name}: ${value}`);
-      }
-    }
-    upstream.write(`${headerLines.join('\r\n')}\r\n\r\n`);
-    if (head && head.length > 0) {
-      upstream.write(head);
-    }
-    upstream.pipe(socket);
-    socket.pipe(upstream);
-  });
-
-  upstream.on('error', () => socket.destroy());
-  socket.on('error', () => upstream.destroy());
-});
-
 server.listen(PORT, HOST, () => {
   const primary = mapManager.getPrimaryMap();
-  log.info(null, 'Server listening', { host: HOST, port: PORT });
+  log.info(null, 'Server listening', { host: HOST, port: PORT, devOpenAuth: DEV_OPEN_AUTH });
   log.info(null, 'Loaded primary route', {
     route: primary.name,
     totalKm: (primary.totalMeters / 1000).toFixed(2),
     waypoints: primary.points.length,
     openMaps: mapManager.getOpenMaps().length,
   });
-  if (!API_KEY) log.warn(null, 'INGEST_API_KEY is not set');
-  if (!APP_API_TOKEN) log.warn(null, 'APP_API_TOKEN is not set; mobile app API calls will be rejected');
-  if (!ADMIN_PASSWORD) log.warn(null, 'ADMIN_PASSWORD is not set; web login disabled');
+  if (DEV_OPEN_AUTH) {
+    log.warn(null, 'DEV_OPEN_AUTH is enabled (local development only — login bypassed)');
+  } else {
+    if (!APP_API_TOKEN) log.warn(null, 'APP_API_TOKEN is not set; mobile app API calls will be rejected');
+    if (!ADMIN_PASSWORD) log.warn(null, 'ADMIN_PASSWORD is not set; web login disabled');
+  }
 });

@@ -31,16 +31,24 @@
         <nav class="topbar-nav" aria-label="Primary">
           <a href="/" class="icon-btn active" aria-current="page">Live</a>
           <a href="/map" class="icon-btn">Maps</a>
-          <a href="/devices" class="icon-btn">Devices</a>
-          <a href="/auth" class="icon-btn">Auth</a>
+          <a href="/devices" class="icon-btn">Runners</a>
         </nav>
         <button id="btn-logout" class="icon-btn" type="button">Sign Out</button>
       </div>
     </header>
 
     <div class="map-floating-actions">
-      <button id="btn-fit" class="icon-btn" title="Fit entire route">Fit</button>
-      <button id="btn-raw" class="icon-btn" title="Show actual GPS positions">GPS Dots: Off</button>
+      <button id="btn-share-location" class="icon-btn gps-btn" type="button">
+        <span class="gps-dot" aria-hidden="true"></span>
+        <span id="gps-btn-label">Share Location</span>
+      </button>
+      <button id="btn-fit" class="icon-btn" type="button" title="Fit entire route">Fit</button>
+      <button id="btn-raw" class="icon-btn" type="button" title="Show actual GPS positions">GPS Dots: Off</button>
+    </div>
+
+    <div id="gps-status-banner" class="gps-banner hidden" role="status">
+      <span id="gps-status-text"></span>
+      <button id="btn-edit-profile" class="gps-banner-link" type="button">Profile</button>
     </div>
 
     <main id="map"></main>
@@ -56,10 +64,37 @@
       <div class="runner-list" id="runner-list">
         <div class="empty-state">
           No runners on the course yet.<br />
-          Live positions will appear here as soon as tracking starts.
+          Tap <strong>Share Location</strong> above to allow GPS access and track your movement live.
         </div>
       </div>
     </section>
+
+    <div id="profile-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+      <form id="profile-form" class="modal-card">
+        <h2 id="profile-modal-title">Start Live GPS Tracking</h2>
+        <p class="modal-sub">
+          Your browser will ask for location access so your live position and pace can appear on the map.
+        </p>
+        <label class="modal-field">
+          <span>Your Name</span>
+          <input id="profile-name" type="text" maxlength="60" placeholder="e.g. Matheus" required />
+        </label>
+        <div class="modal-row">
+          <label class="modal-field">
+            <span>Bib # (optional)</span>
+            <input id="profile-bib" type="text" maxlength="12" placeholder="e.g. 1042" />
+          </label>
+          <label class="modal-field">
+            <span>Pin Color</span>
+            <input id="profile-color" type="color" value="#ff4d00" />
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-profile-cancel" class="icon-btn" type="button">Cancel</button>
+          <button class="icon-btn active" type="submit">Allow GPS &amp; Start</button>
+        </div>
+      </form>
+    </div>
 
     <script
       src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"

@@ -208,7 +208,7 @@ export function buildSecurityHeaders(req, allowedOrigins = []) {
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'SAMEORIGIN',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
-    'Permissions-Policy': 'geolocation=(), microphone=(), camera=()',
+    'Permissions-Policy': 'geolocation=(self), microphone=(), camera=()',
   };
 
   const proto = String(req.headers['x-forwarded-proto'] || '');

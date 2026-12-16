@@ -4,6 +4,7 @@
   "description": "Backend API, GPX route-snapping engine, and mobile map UI for marathon runner tracking",
   "type": "module",
   "scripts": {
+    "dev": "DEV_OPEN_AUTH=true node --watch src/server.js",
     "start": "node src/server.js",
     "test": "node --test"
   },

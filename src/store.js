@@ -177,13 +177,41 @@ export class RunnerStore {
   }
 
   renameRunner(runnerId, newName) {
-    const record = this.runners.get(runnerId);
-    if (!record) return null;
-    record.name = newName;
+    const id = String(runnerId || '').trim();
+    const name = String(newName || '').trim();
+    if (!id) throw new Error('Runner ID is required.');
+    if (!name || name.length > 60) throw new Error('Name must be between 1 and 60 characters.');
+    const record = this.runners.get(id);
+    if (!record) throw new Error(`Runner "${id}" not found.`);
+    record.name = name;
     const view = this._toPublicView(record, Date.now());
     this.broadcast('runner_update', view);
     this.broadcast('snapshot', this.getSnapshot());
     return view;
+  }
+
+  removeRunner(runnerId) {
+    const id = String(runnerId || '').trim();
+    if (!id) throw new Error('Runner ID is required.');
+    const removed = this.runners.delete(id);
+    if (removed) {
+      this.broadcast('snapshot', this.getSnapshot());
+    }
+    return removed;
+  }
+
+  listKnownDevices() {
+    return Array.from(this.runners.values()).map((r) => ({
+      runnerId: r.runnerId,
+      deviceName: r.source === 'device-gps' ? 'Mobile GPS' : r.source || 'Mobile Device',
+      name: r.name,
+      bib: r.bib || '',
+      color: r.color,
+      batteryPct: r.batteryPct ?? null,
+      batteryStatus: r.batteryStatus ?? null,
+      lastPingAt: r.lastPingAt ?? null,
+      hasLocation: r.hasLocation !== false,
+    }));
   }
 
   /**
@@ -198,8 +226,10 @@ export class RunnerStore {
       lat,
       lon,
       accuracyMeters = null,
+      batteryPct = null,
+      batteryStatus = null,
       timestamp = Date.now(),
-      source = 'unknown',
+      source = 'device-gps',
     } = ping;
 
     if (!runnerId || !Number.isFinite(lat) || !Number.isFinite(lon)) {
@@ -263,6 +293,21 @@ export class RunnerStore {
       }
     }
 
+    const pct =
+      batteryPct !== null && batteryPct !== undefined && Number.isFinite(Number(batteryPct))
+        ? Math.max(0, Math.min(100, Math.round(Number(batteryPct))))
+        : existing?.batteryPct ?? null;
+    const rawBatStatus = typeof batteryStatus === 'string' ? batteryStatus.trim().toLowerCase() : '';
+    const resolvedBatStatus = ['ok', 'low', 'critical'].includes(rawBatStatus)
+      ? rawBatStatus
+      : pct !== null
+        ? pct <= 15
+          ? 'critical'
+          : pct <= 30
+            ? 'low'
+            : 'ok'
+        : existing?.batteryStatus ?? null;
+
     const record = {
       runnerId,
       name: name || existing?.name || runnerId,
@@ -273,6 +318,8 @@ export class RunnerStore {
       rawLat: lat,
       rawLon: lon,
       accuracyMeters,
+      batteryPct: pct,
+      batteryStatus: resolvedBatStatus,
       snappedLat: snapped.lat,
       snappedLon: snapped.lon,
       distanceMeters: snapped.distanceMeters,
@@ -400,6 +447,8 @@ export class RunnerStore {
       rawLat: record.rawLat,
       rawLon: record.rawLon,
       accuracyMeters: record.accuracyMeters,
+      batteryPct: record.batteryPct ?? null,
+      batteryStatus: record.batteryStatus ?? null,
       snappedLat: record.snappedLat,
       snappedLon: record.snappedLon,
       displayLat,

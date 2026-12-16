@@ -18,12 +18,296 @@ const btnFit = document.getElementById('btn-fit');
 const btnRaw = document.getElementById('btn-raw');
 const btnLogout = document.getElementById('btn-logout');
 
+// Geolocation tracking UI elements
+const btnShareLocation = document.getElementById('btn-share-location');
+const gpsBtnLabelEl = document.getElementById('gps-btn-label');
+const gpsBannerEl = document.getElementById('gps-status-banner');
+const gpsStatusTextEl = document.getElementById('gps-status-text');
+const btnEditProfile = document.getElementById('btn-edit-profile');
+const profileModalEl = document.getElementById('profile-modal');
+const profileFormEl = document.getElementById('profile-form');
+const profileNameInput = document.getElementById('profile-name');
+const profileBibInput = document.getElementById('profile-bib');
+const profileColorInput = document.getElementById('profile-color');
+const btnProfileCancel = document.getElementById('btn-profile-cancel');
+
+const PROFILE_STORAGE_KEY = 'eagles_runner_profile_v1';
+const MIN_SEND_INTERVAL_MS = 4000;
+const HEARTBEAT_SEND_MS = 15000;
+const MIN_MOVE_METERS = 4;
+
 let routeLayer = null;
 let showRawGps = false;
 let selectedRunnerId = null;
 const runnersById = new Map();
 const markers = new Map();
 const rawMarkers = new Map();
+
+// Device GPS tracking state
+let watchId = null;
+let wakeLock = null;
+let lastSentAt = 0;
+let lastSentCoords = null;
+let latestBatteryPct = null;
+
+function loadProfile() {
+  try {
+    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.runnerId) return parsed;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  const id =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `mob-${crypto.randomUUID().slice(0, 8)}`
+      : `mob-${Math.random().toString(36).slice(2, 10)}`;
+  return { runnerId: id, name: '', bib: '', color: '#ff4d00' };
+}
+
+function saveProfile(profile) {
+  try {
+    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+let runnerProfile = loadProfile();
+
+function haversineMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function showGpsBanner(text, { error = false } = {}) {
+  if (!text) {
+    gpsBannerEl.classList.add('hidden');
+    gpsBannerEl.classList.remove('error');
+    gpsStatusTextEl.textContent = '';
+    return;
+  }
+  gpsStatusTextEl.textContent = text;
+  gpsBannerEl.classList.toggle('error', error);
+  gpsBannerEl.classList.remove('hidden');
+}
+
+function updateGpsButton() {
+  const active = watchId !== null;
+  btnShareLocation.classList.toggle('tracking', active);
+  gpsBtnLabelEl.textContent = active ? 'Stop GPS' : 'Share Location';
+}
+
+async function requestWakeLock() {
+  if (!('wakeLock' in navigator) || wakeLock) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => {
+      wakeLock = null;
+    });
+  } catch {
+    // Wake Lock is best-effort
+  }
+}
+
+async function releaseWakeLock() {
+  if (!wakeLock) return;
+  try {
+    await wakeLock.release();
+  } catch {
+    // Ignore
+  }
+  wakeLock = null;
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && watchId !== null) {
+    requestWakeLock();
+  }
+});
+
+if (typeof navigator.getBattery === 'function') {
+  navigator
+    .getBattery()
+    .then((bat) => {
+      const update = () => {
+        latestBatteryPct = Math.round(bat.level * 100);
+      };
+      update();
+      bat.addEventListener('levelchange', update);
+    })
+    .catch(() => {});
+}
+
+async function sendDevicePing(position) {
+  const { latitude, longitude, accuracy } = position.coords;
+  const now = Date.now();
+
+  if (lastSentCoords) {
+    const dt = now - lastSentAt;
+    const moved = haversineMeters(lastSentCoords.lat, lastSentCoords.lon, latitude, longitude);
+    if (dt < MIN_SEND_INTERVAL_MS) return;
+    if (moved < MIN_MOVE_METERS && dt < HEARTBEAT_SEND_MS) return;
+  }
+
+  lastSentAt = now;
+  lastSentCoords = { lat: latitude, lon: longitude };
+
+  const accText = Number.isFinite(accuracy) ? `±${Math.round(accuracy)}m` : '';
+  showGpsBanner(`Tracking as ${runnerProfile.name}${accText ? ` · GPS ${accText}` : ''}`);
+
+  try {
+    const res = await fetch('/api/locations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        runnerId: runnerProfile.runnerId,
+        name: runnerProfile.name,
+        bib: runnerProfile.bib || '',
+        color: runnerProfile.color || '#ff4d00',
+        lat: latitude,
+        lon: longitude,
+        accuracyMeters: Number.isFinite(accuracy) ? Math.round(accuracy) : null,
+        batteryPct: latestBatteryPct,
+        timestamp: position.timestamp || now,
+        source: 'device-gps',
+      }),
+    });
+    if (res.status === 401) {
+      stopLocationTracking();
+      window.location.href = '/login?next=/';
+      return;
+    }
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      showGpsBanner(err.error || 'Failed to send GPS location', { error: true });
+    }
+  } catch {
+    showGpsBanner('Network offline — retrying on next GPS fix…', { error: true });
+  }
+}
+
+function startLocationTracking() {
+  if (!('geolocation' in navigator)) {
+    showGpsBanner('Geolocation is not supported by this browser.', { error: true });
+    return;
+  }
+  if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+    showGpsBanner('Mobile browsers require HTTPS (or localhost) for GPS access.', { error: true });
+    return;
+  }
+
+  if (watchId !== null) return;
+
+  lastSentAt = 0;
+  lastSentCoords = null;
+  showGpsBanner('Requesting location permission…');
+
+  watchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      sendDevicePing(pos);
+      if (selectedRunnerId === null) {
+        selectedRunnerId = runnerProfile.runnerId;
+      }
+    },
+    (err) => {
+      if (err.code === err.PERMISSION_DENIED) {
+        stopLocationTracking();
+        showGpsBanner('Location permission denied. Enable location access in your browser settings.', {
+          error: true,
+        });
+      } else if (err.code === err.POSITION_UNAVAILABLE) {
+        showGpsBanner('Waiting for GPS signal…', { error: true });
+      } else if (err.code === err.TIMEOUT) {
+        showGpsBanner('GPS fix timed out — retrying…', { error: true });
+      } else {
+        showGpsBanner(err.message || 'Location error', { error: true });
+      }
+    },
+    {
+      enableHighAccuracy: true,
+      maximumAge: 5000,
+      timeout: 15000,
+    }
+  );
+
+  requestWakeLock();
+  updateGpsButton();
+}
+
+function stopLocationTracking() {
+  if (watchId !== null) {
+    navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+  }
+  releaseWakeLock();
+  updateGpsButton();
+  showGpsBanner('');
+}
+
+function openProfileModal() {
+  profileNameInput.value = runnerProfile.name || '';
+  profileBibInput.value = runnerProfile.bib || '';
+  profileColorInput.value = runnerProfile.color || '#ff4d00';
+  profileModalEl.classList.remove('hidden');
+  profileNameInput.focus();
+}
+
+function closeProfileModal() {
+  profileModalEl.classList.add('hidden');
+}
+
+btnShareLocation?.addEventListener('click', () => {
+  if (watchId !== null) {
+    stopLocationTracking();
+    return;
+  }
+  if (!runnerProfile.name) {
+    openProfileModal();
+  } else {
+    startLocationTracking();
+  }
+});
+
+btnEditProfile?.addEventListener('click', () => {
+  openProfileModal();
+});
+
+btnProfileCancel?.addEventListener('click', () => {
+  closeProfileModal();
+});
+
+profileModalEl?.addEventListener('click', (ev) => {
+  if (ev.target === profileModalEl) closeProfileModal();
+});
+
+profileFormEl?.addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const name = profileNameInput.value.trim();
+  if (!name) return;
+  runnerProfile = {
+    ...runnerProfile,
+    name,
+    bib: profileBibInput.value.trim(),
+    color: profileColorInput.value || '#ff4d00',
+  };
+  saveProfile(runnerProfile);
+  closeProfileModal();
+  if (watchId === null) {
+    startLocationTracking();
+  } else {
+    lastSentAt = 0; // Push updated name/color on next fix
+    showGpsBanner(`Tracking as ${runnerProfile.name}`);
+  }
+});
 
 sheetToggleEl.addEventListener('click', () => {
   sheetEl.classList.toggle('collapsed');
@@ -51,6 +335,7 @@ btnRaw.addEventListener('click', () => {
 });
 
 btnLogout?.addEventListener('click', async () => {
+  stopLocationTracking();
   await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
   window.location.href = '/login?next=/';
 });
@@ -134,7 +419,6 @@ function upsertRunner(runner) {
     markers.set(runner.runnerId, m);
   }
 
-  // Raw GPS marker (helpful for seeing how noisy Google Find Hub / tag pings are vs snapped)
   if (Number.isFinite(runner.rawLat) && Number.isFinite(runner.rawLon)) {
     const rawPos = [runner.rawLat, runner.rawLon];
     if (rawMarkers.has(runner.runnerId)) {
@@ -193,7 +477,7 @@ function renderRunnerList() {
     runnerListEl.innerHTML = `
       <div class="empty-state">
         No runners on the course yet.<br />
-        Live positions will appear here as soon as tracking starts.
+        Tap <strong>Share Location</strong> above to allow GPS access and track your movement live.
       </div>`;
     return;
   }
@@ -255,7 +539,6 @@ async function initRoute() {
   }
   routeLayer = group.addTo(map);
 
-  // Add start marker on primary route
   if (route.points.length > 0) {
     const startIcon = L.divIcon({
       className: '',
