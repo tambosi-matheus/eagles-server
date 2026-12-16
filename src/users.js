@@ -48,7 +48,7 @@ export class UserManager {
       'SELECT id, username, display_name, role, password_hash, created_at FROM users'
     );
     const { rows: devRows } = await this.db.query(
-      'SELECT device_id, user_id, label, shown_name, bib, color, created_at FROM user_devices ORDER BY created_at ASC'
+      'SELECT device_id, user_id, label, shown_name, bib, color, device_type, can_share_location, created_at FROM user_devices ORDER BY created_at ASC'
     );
     this.users.clear();
     for (const r of userRows) {
@@ -73,6 +73,8 @@ export class UserManager {
           shownName: d.shown_name,
           bib: d.bib || '',
           color: d.color || '#ff4d00',
+          deviceType: d.device_type || 'phone',
+          canShareLocation: d.can_share_location !== false,
           createdAt: Number(d.created_at),
         });
       }
@@ -101,14 +103,26 @@ export class UserManager {
     if (this.db?.enabled) {
       this.db.persist(
         'user_devices.upsert',
-        `INSERT INTO user_devices (device_id, user_id, label, shown_name, bib, color, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+        `INSERT INTO user_devices (device_id, user_id, label, shown_name, bib, color, device_type, can_share_location, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (device_id) DO UPDATE SET
            label = EXCLUDED.label,
            shown_name = EXCLUDED.shown_name,
            bib = EXCLUDED.bib,
-           color = EXCLUDED.color`,
-        [d.deviceId, userId, d.label, d.shownName, d.bib || '', d.color, d.createdAt]
+           color = EXCLUDED.color,
+           device_type = EXCLUDED.device_type,
+           can_share_location = EXCLUDED.can_share_location`,
+        [
+          d.deviceId,
+          userId,
+          d.label,
+          d.shownName,
+          d.bib || '',
+          d.color,
+          d.deviceType || 'phone',
+          d.canShareLocation !== false,
+          d.createdAt,
+        ]
       );
     } else {
       this._save();
@@ -265,12 +279,31 @@ export class UserManager {
     return this._toPublicUser(user);
   }
 
-  addDevice(userId, { deviceId, label, shownName, bib = '', color } = {}) {
+  changePassword(userId, { currentPassword = '', newPassword = '' } = {}) {
+    const user = this.users.get(userId);
+    if (!user) throw new Error('User not found.');
+    const next = String(newPassword || '');
+    if (next.length < 4) {
+      throw new Error('New password must be at least 4 characters.');
+    }
+    if (user.passwordHash && !verifyPassword(String(currentPassword || ''), user.passwordHash)) {
+      throw new Error('Current password is incorrect.');
+    }
+    user.passwordHash = hashPassword(next);
+    this._persistUser(user);
+    return this._toPublicUser(user);
+  }
+
+  addDevice(userId, { deviceId, label, shownName, bib = '', color, deviceType = 'phone', canShareLocation = true } = {}) {
     const user = this.users.get(userId);
     if (!user) throw new Error('User not found.');
 
     const cleanLabel = String(label || 'My Phone').trim().slice(0, 60);
     const cleanShown = String(shownName || user.displayName || cleanLabel).trim().slice(0, 60);
+    const validType = ['phone', 'smartwatch', 'other'].includes(String(deviceType))
+      ? String(deviceType)
+      : 'phone';
+    const canShare = canShareLocation !== false;
     const id =
       deviceId && String(deviceId).trim()
         ? String(deviceId).trim().slice(0, 64)
@@ -281,6 +314,8 @@ export class UserManager {
       existing.label = cleanLabel || existing.label;
       existing.shownName = cleanShown || existing.shownName;
       existing.bib = String(bib || '').trim().slice(0, 16);
+      existing.deviceType = validType;
+      existing.canShareLocation = canShare;
       if (color) existing.color = String(color).trim();
       this._persistDevice(userId, existing);
       return { ...existing };
@@ -291,6 +326,8 @@ export class UserManager {
       label: cleanLabel || 'My Phone',
       shownName: cleanShown || user.displayName,
       bib: String(bib || '').trim().slice(0, 16),
+      deviceType: validType,
+      canShareLocation: canShare,
       color:
         typeof color === 'string' && color.trim()
           ? color.trim()

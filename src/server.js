@@ -335,6 +335,22 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // Change current user's password
+  if (req.method === 'POST' && url.pathname === '/api/me/password') {
+    const user = getCurrentUser(req);
+    if (!user) return sendJson(req, res, 401, { error: 'Unauthorized' });
+    try {
+      const body = await readJsonBody(req);
+      userManager.changePassword(user.id, {
+        currentPassword: body.currentPassword,
+        newPassword: body.newPassword,
+      });
+      return sendJson(req, res, 200, { ok: true });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
   // Register a normal runner account
   if (req.method === 'POST' && url.pathname === '/api/auth/register') {
     const ip = getClientIp(req);
@@ -624,6 +640,8 @@ const server = http.createServer(async (req, res) => {
         shownName: body.shownName,
         bib: body.bib,
         color: body.color,
+        deviceType: body.deviceType,
+        canShareLocation: body.canShareLocation,
       });
       return sendJson(req, res, 200, {
         ok: true,

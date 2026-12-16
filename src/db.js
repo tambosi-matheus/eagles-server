@@ -21,8 +21,13 @@ CREATE TABLE IF NOT EXISTS user_devices (
   shown_name TEXT NOT NULL,
   bib TEXT NOT NULL DEFAULT '',
   color TEXT NOT NULL DEFAULT '#ff4d00',
+  device_type TEXT NOT NULL DEFAULT 'phone',
+  can_share_location BOOLEAN NOT NULL DEFAULT TRUE,
   created_at BIGINT NOT NULL
 );
+
+ALTER TABLE user_devices ADD COLUMN IF NOT EXISTS device_type TEXT NOT NULL DEFAULT 'phone';
+ALTER TABLE user_devices ADD COLUMN IF NOT EXISTS can_share_location BOOLEAN NOT NULL DEFAULT TRUE;
 
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY,

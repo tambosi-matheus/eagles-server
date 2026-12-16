@@ -193,8 +193,11 @@ function render(state) {
 
   renderRouteOnce(state.route);
 
-  badgeEl.textContent = state.connected ? 'Live' : 'Reconnecting…';
-  badgeEl.className = state.connected ? 'badge badge-live' : 'badge badge-connecting';
+  badgeEl.classList.toggle('hidden', !state.hasRaceToday);
+  if (state.hasRaceToday) {
+    badgeEl.textContent = state.connected ? 'Live' : 'Reconnecting…';
+    badgeEl.className = state.connected ? 'badge badge-live' : 'badge badge-connecting';
+  }
 
   btnRaw.textContent = `GPS Dots: ${state.showRawGps ? 'On' : 'Off'}`;
   btnRaw.classList.toggle('active', state.showRawGps);

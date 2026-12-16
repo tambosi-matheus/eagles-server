@@ -16,6 +16,14 @@ function haversineMeters(lat1, lon1, lat2, lon2) {
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+function getTodayYmd() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 /**
  * ViewModel for / (Live Map + Device GPS Sharing + Run Join Banner).
  */
@@ -24,6 +32,7 @@ export class LiveViewModel extends BaseViewModel {
     super({
       route: null,
       bannerRun: null,
+      hasRaceToday: false,
       runners: [],
       selectedRunnerId: null,
       showRawGps: false,
@@ -45,10 +54,13 @@ export class LiveViewModel extends BaseViewModel {
   async init() {
     const [route, runsData] = await Promise.all([
       this.api.getRoute(),
-      this.api.getRuns().catch(() => ({ bannerRuns: [] })),
+      this.api.getRuns().catch(() => ({ runs: [], bannerRuns: [] })),
     ]);
+    const today = getTodayYmd();
+    const allRuns = Array.isArray(runsData.runs) ? runsData.runs : [];
+    const hasRaceToday = allRuns.some((r) => String(r.date || '').trim() === today);
     const bannerRun = Array.isArray(runsData.bannerRuns) ? runsData.bannerRuns[0] || null : null;
-    this.setState({ route, bannerRun });
+    this.setState({ route, bannerRun, hasRaceToday });
   }
 
   setConnected(connected) {
