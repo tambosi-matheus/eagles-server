@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { Database } from './db.js';
 import { MapManager } from './maps.js';
 import { InviteManager, sendInviteEmail } from './invites.js';
-import { PasskeyManager } from './passkeys.js';
 import { RunManager } from './runs.js';
 import { RunnerStore } from './store.js';
 import { TrainingManager } from './trainings.js';
@@ -100,17 +99,13 @@ const runManager = new RunManager({
 });
 const trainingManager = new TrainingManager({
   storeFile: path.join(STATE_DIR, 'trainings.json'),
+  db,
 });
 const inviteManager = new InviteManager({
   storeFile: path.join(STATE_DIR, 'invites.json'),
+  db,
 });
 const store = new RunnerStore(mapManager);
-const passkeys = new PasskeyManager({
-  storeFile: PASSKEY_STORE_FILE,
-  rpName: 'Eagles Run Club Admin',
-  rpID: WEBAUTHN_RP_ID,
-  expectedOrigins: WEBAUTHN_ORIGIN,
-});
 
 const apiLimiter = createRateLimiter({ windowMs: 60_000, max: 300 });
 const loginLimiter = createRateLimiter({ windowMs: 15 * 60_000, max: 20 });
@@ -490,118 +485,6 @@ const server = http.createServer(async (req, res) => {
       { ok: true },
       { 'Set-Cookie': buildClearSessionCookie({ secure: isHttpsRequest(req) }) }
     );
-  }
-
-  // Passkey status
-  if (req.method === 'GET' && url.pathname === '/api/auth/passkey/status') {
-    const authenticated = isSessionAuthed(req);
-    return sendJson(req, res, 200, {
-      hasPasskeys: passkeys.hasPasskeys(),
-      setupEnabled: Boolean(ADMIN_SETUP_TOKEN),
-      passwordEnabled: Boolean(ADMIN_PASSWORD),
-      authenticated,
-      ...(authenticated
-        ? { count: passkeys.credentials.length, passkeys: passkeys.listPublicPasskeys() }
-        : {}),
-    });
-  }
-
-  // Passkey registration options
-  if (req.method === 'POST' && url.pathname === '/api/auth/passkey/register/options') {
-    const ip = getClientIp(req);
-    const limit = loginLimiter(ip);
-    if (!limit.allowed) {
-      return sendJson(req, res, 429, { error: 'Too many attempts.' }, { 'Retry-After': String(limit.retryAfterSeconds) });
-    }
-    try {
-      const body = await readJsonBody(req);
-      const setupToken = typeof body.setupToken === 'string' ? body.setupToken : '';
-      const canEnroll =
-        isAdminUser(req) ||
-        (Boolean(ADMIN_SETUP_TOKEN) && timingSafeEqualStr(setupToken, ADMIN_SETUP_TOKEN));
-      if (!canEnroll) {
-        return sendJson(req, res, 401, { error: 'Admin session or setup token required.' });
-      }
-      const { challengeId, options } = await passkeys.createRegistrationOptions(req);
-      return sendJson(req, res, 200, { challengeId, options });
-    } catch (err) {
-      return sendJson(req, res, 400, { error: err.message });
-    }
-  }
-
-  // Passkey registration verify
-  if (req.method === 'POST' && url.pathname === '/api/auth/passkey/register/verify') {
-    const ip = getClientIp(req);
-    const limit = loginLimiter(ip);
-    if (!limit.allowed) {
-      return sendJson(req, res, 429, { error: 'Too many attempts.' }, { 'Retry-After': String(limit.retryAfterSeconds) });
-    }
-    try {
-      const body = await readJsonBody(req);
-      const setupToken = typeof body.setupToken === 'string' ? body.setupToken : '';
-      const canEnroll =
-        isAdminUser(req) ||
-        (Boolean(ADMIN_SETUP_TOKEN) && timingSafeEqualStr(setupToken, ADMIN_SETUP_TOKEN));
-      if (!canEnroll) {
-        return sendJson(req, res, 401, { error: 'Admin session or setup token required.' });
-      }
-      const saved = await passkeys.verifyRegistration(req, {
-        challengeId: body.challengeId,
-        response: body.response,
-        label: body.label,
-      });
-      const admin = userManager.ensureAdminUser();
-      return sendJson(
-        req,
-        res,
-        200,
-        { ok: true, passkey: saved, user: admin },
-        { 'Set-Cookie': issueUserCookie(req, admin) }
-      );
-    } catch (err) {
-      return sendJson(req, res, 400, { error: err.message });
-    }
-  }
-
-  // Passkey login options
-  if (req.method === 'POST' && url.pathname === '/api/auth/passkey/login/options') {
-    const ip = getClientIp(req);
-    const limit = loginLimiter(ip);
-    if (!limit.allowed) {
-      return sendJson(req, res, 429, { error: 'Too many sign-in attempts.' }, { 'Retry-After': String(limit.retryAfterSeconds) });
-    }
-    try {
-      const { challengeId, options } = await passkeys.createAuthenticationOptions(req);
-      return sendJson(req, res, 200, { challengeId, options });
-    } catch (err) {
-      return sendJson(req, res, 400, { error: err.message });
-    }
-  }
-
-  // Passkey login verify
-  if (req.method === 'POST' && url.pathname === '/api/auth/passkey/login/verify') {
-    const ip = getClientIp(req);
-    const limit = loginLimiter(ip);
-    if (!limit.allowed) {
-      return sendJson(req, res, 429, { error: 'Too many sign-in attempts.' }, { 'Retry-After': String(limit.retryAfterSeconds) });
-    }
-    try {
-      const body = await readJsonBody(req);
-      const matched = await passkeys.verifyAuthentication(req, {
-        challengeId: body.challengeId,
-        response: body.response,
-      });
-      const admin = userManager.ensureAdminUser();
-      return sendJson(
-        req,
-        res,
-        200,
-        { ok: true, passkey: matched, user: admin },
-        { 'Set-Cookie': issueUserCookie(req, admin) }
-      );
-    } catch (err) {
-      return sendJson(req, res, 401, { error: err.message });
-    }
   }
 
   // Health check
@@ -999,18 +882,6 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  if (req.method === 'POST' && url.pathname === '/api/maps/assign') {
-    if (!isSessionAuthed(req)) return sendJson(req, res, 401, { error: 'Unauthorized' });
-    try {
-      const body = await readJsonBody(req);
-      const state = mapManager.assignDevice(body.runnerId, body.mapId || null);
-      store.recomputeAll();
-      return sendJson(req, res, 200, { ok: true, ...state });
-    } catch (err) {
-      return sendJson(req, res, 400, { error: err.message });
-    }
-  }
-
   if (req.method === 'POST' && url.pathname === '/api/maps/delete') {
     if (!isAdminUser(req)) return sendJson(req, res, 403, { error: 'Admin role required.' });
     try {
@@ -1069,28 +940,6 @@ const server = http.createServer(async (req, res) => {
       runners: store.listKnownDevices(),
       routeSession: store.getRouteSession(),
     });
-  }
-
-  if (req.method === 'POST' && url.pathname === '/api/runners/rename') {
-    if (!isSessionAuthed(req)) return sendJson(req, res, 401, { error: 'Unauthorized' });
-    try {
-      const body = await readJsonBody(req);
-      const updated = store.renameRunner(body.runnerId, body.name);
-      return sendJson(req, res, 200, { ok: true, runner: updated, runners: store.listKnownDevices() });
-    } catch (err) {
-      return sendJson(req, res, 400, { error: err.message });
-    }
-  }
-
-  if (req.method === 'POST' && url.pathname === '/api/runners/remove') {
-    if (!isAdminUser(req)) return sendJson(req, res, 403, { error: 'Admin role required.' });
-    try {
-      const body = await readJsonBody(req);
-      const removed = store.removeRunner(body.runnerId);
-      return sendJson(req, res, 200, { ok: true, removed, runners: store.listKnownDevices() });
-    } catch (err) {
-      return sendJson(req, res, 400, { error: err.message });
-    }
   }
 
   // Begin / End Route Tracking session (ADM only)
@@ -1176,6 +1025,8 @@ async function start() {
     await db.init();
     await userManager.init();
     await runManager.init();
+    await trainingManager.init();
+    await inviteManager.init();
   }
 
   server.listen(PORT, HOST, () => {

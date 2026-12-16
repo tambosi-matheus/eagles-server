@@ -54,6 +54,24 @@ CREATE TABLE IF NOT EXISTS run_subscriptions (
   updated_at BIGINT NOT NULL,
   PRIMARY KEY (run_id, user_id)
 );
+
+CREATE TABLE IF NOT EXISTS training_plans (
+  user_id TEXT PRIMARY KEY,
+  goal TEXT NOT NULL DEFAULT 'Plano Eagles Run Club',
+  weekly_target_km DOUBLE PRECISION NOT NULL DEFAULT 0,
+  weeks JSONB NOT NULL DEFAULT '[]'::jsonb,
+  updated_at BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS member_invites (
+  code TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  created_by TEXT NOT NULL DEFAULT 'admin',
+  created_at BIGINT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  used_at BIGINT,
+  used_by TEXT
+);
 `;
 
 export class Database {

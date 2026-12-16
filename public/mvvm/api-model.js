@@ -28,7 +28,6 @@ export const ApiModel = {
   login: (payload) => requestJson('/api/auth/login', { method: 'POST', body: payload }),
   register: (payload) => requestJson('/api/auth/register', { method: 'POST', body: payload }),
   logout: () => requestJson('/api/auth/logout', { method: 'POST' }),
-  getPasskeyStatus: () => requestJson('/api/auth/passkey/status'),
 
   // User devices
   getMyDevices: () => requestJson('/api/my/devices'),

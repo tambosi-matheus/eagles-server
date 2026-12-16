@@ -29,12 +29,61 @@ function normalizeEmail(email) {
  * Admins invite new members by email; invited users redeem the invite code/link to create an account.
  */
 export class InviteManager {
-  constructor({ storeFile, appScheme = 'eagles', webBaseUrl = 'https://eaglesraceclub.com' }) {
+  constructor({ storeFile, db = null, appScheme = 'eagles', webBaseUrl = 'https://eaglesraceclub.com' }) {
     this.storeFile = storeFile;
+    this.db = db;
     this.appScheme = appScheme;
     this.webBaseUrl = webBaseUrl.replace(/\/$/, '');
-    this.invites = new Map(); // code -> invite
-    this._load();
+    this.invites = new Map(); // rawCode -> invite
+    if (!this.db?.enabled) {
+      this._load();
+    }
+  }
+
+  async init() {
+    if (!this.db?.enabled) return;
+    const { rows } = await this.db.query(
+      'SELECT code, email, created_by, created_at, expires_at, used_at, used_by FROM member_invites'
+    );
+    this.invites.clear();
+    for (const r of rows) {
+      const raw = stripInvitePrefix(r.code);
+      if (raw) {
+        this.invites.set(raw, {
+          rawCode: raw,
+          email: r.email,
+          createdBy: r.created_by,
+          createdAt: Number(r.created_at),
+          expiresAt: Number(r.expires_at),
+          usedAt: r.used_at != null ? Number(r.used_at) : null,
+          usedBy: r.used_by || null,
+        });
+      }
+    }
+  }
+
+  _persistInvite(inv) {
+    if (this.db?.enabled) {
+      this.db.persist(
+        'member_invites.upsert',
+        `INSERT INTO member_invites (code, email, created_by, created_at, expires_at, used_at, used_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (code) DO UPDATE SET
+           used_at = EXCLUDED.used_at,
+           used_by = EXCLUDED.used_by`,
+        [
+          inv.rawCode,
+          inv.email,
+          inv.createdBy || 'admin',
+          inv.createdAt,
+          inv.expiresAt,
+          inv.usedAt ?? null,
+          inv.usedBy ?? null,
+        ]
+      );
+    } else {
+      this._save();
+    }
   }
 
   _load() {
@@ -99,7 +148,7 @@ export class InviteManager {
       usedBy: null,
     };
     this.invites.set(rawCode, invite);
-    this._save();
+    this._persistInvite(invite);
     return {
       invite: this._toPublic(invite),
     };
@@ -123,7 +172,7 @@ export class InviteManager {
     if (!inv) return null;
     inv.usedAt = Date.now();
     inv.usedBy = userId;
-    this._save();
+    this._persistInvite(inv);
     return this._toPublic(inv);
   }
 

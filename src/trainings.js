@@ -109,10 +109,48 @@ function normalizeWorkout(input = {}, existing = null) {
  * Admins can create/edit plans and workouts for any user; runners can view and mark workouts completed.
  */
 export class TrainingManager {
-  constructor({ storeFile }) {
+  constructor({ storeFile, db = null }) {
     this.storeFile = storeFile;
+    this.db = db;
     this.plans = new Map(); // userId -> plan
-    this._load();
+    if (!this.db?.enabled) {
+      this._load();
+    }
+  }
+
+  async init() {
+    if (!this.db?.enabled) return;
+    const { rows } = await this.db.query(
+      'SELECT user_id, goal, weekly_target_km, weeks, updated_at FROM training_plans'
+    );
+    this.plans.clear();
+    for (const r of rows) {
+      this.plans.set(r.user_id, {
+        userId: r.user_id,
+        goal: String(r.goal || 'Plano Eagles Run Club'),
+        weeklyTargetKm: Number(r.weekly_target_km || 0),
+        updatedAt: Number(r.updated_at || Date.now()),
+        weeks: Array.isArray(r.weeks) ? r.weeks : [],
+      });
+    }
+  }
+
+  _persistPlan(plan) {
+    if (this.db?.enabled) {
+      this.db.persist(
+        'training_plans.upsert',
+        `INSERT INTO training_plans (user_id, goal, weekly_target_km, weeks, updated_at)
+         VALUES ($1, $2, $3, $4::jsonb, $5)
+         ON CONFLICT (user_id) DO UPDATE SET
+           goal = EXCLUDED.goal,
+           weekly_target_km = EXCLUDED.weekly_target_km,
+           weeks = EXCLUDED.weeks,
+           updated_at = EXCLUDED.updated_at`,
+        [plan.userId, plan.goal, plan.weeklyTargetKm || 0, JSON.stringify(plan.weeks || []), plan.updatedAt]
+      );
+    } else {
+      this._save();
+    }
   }
 
   _load() {
@@ -193,7 +231,7 @@ export class TrainingManager {
       plan.weeklyTargetKm = Math.max(0, Number(weeklyTargetKm) || 0);
     }
     plan.updatedAt = Date.now();
-    this._save();
+    this._persistPlan(plan);
     return this.getPlan(userId);
   }
 
@@ -237,7 +275,7 @@ export class TrainingManager {
 
     plan.updatedAt = Date.now();
     this._sortPlan(plan);
-    this._save();
+    this._persistPlan(plan);
     return { plan: this.getPlan(userId), weekId: week.id, workout: saved };
   }
 
@@ -257,7 +295,7 @@ export class TrainingManager {
     plan.weeks = plan.weeks.filter((w) => w.workouts.length > 0);
     if (deleted) {
       plan.updatedAt = Date.now();
-      this._save();
+      this._persistPlan(plan);
     }
     return { deleted, plan: this.getPlan(userId) };
   }
@@ -285,7 +323,7 @@ export class TrainingManager {
     }
 
     plan.updatedAt = Date.now();
-    this._save();
+    this._persistPlan(plan);
     return { plan: this.getPlan(userId), workout: { ...found } };
   }
 }
