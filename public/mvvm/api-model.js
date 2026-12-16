@@ -24,7 +24,11 @@ async function requestJson(url, { method = 'GET', body } = {}) {
 
 export const ApiModel = {
   getMe: () => requestJson('/api/me'),
+  updateMe: (payload) => requestJson('/api/me', { method: 'POST', body: payload }),
+  login: (payload) => requestJson('/api/auth/login', { method: 'POST', body: payload }),
+  register: (payload) => requestJson('/api/auth/register', { method: 'POST', body: payload }),
   logout: () => requestJson('/api/auth/logout', { method: 'POST' }),
+  getPasskeyStatus: () => requestJson('/api/auth/passkey/status'),
 
   // User devices
   getMyDevices: () => requestJson('/api/my/devices'),

@@ -157,6 +157,8 @@ function serveStatic(req, reqPath, res) {
     safePath = '/runs.html';
   } else if (safePath === '/devices' || safePath === '/devices/') {
     safePath = '/devices.html';
+  } else if (safePath === '/profile' || safePath === '/profile/') {
+    safePath = '/profile.html';
   } else if (safePath === '/map' || safePath === '/map/') {
     safePath = '/map.html';
   } else if (safePath === '/login' || safePath === '/login/') {
@@ -283,6 +285,25 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, 401, { authenticated: false, user: null });
     }
     return sendJson(req, res, 200, { authenticated: true, user });
+  }
+
+  // Update current user profile (display name)
+  if (req.method === 'POST' && url.pathname === '/api/me') {
+    const user = getCurrentUser(req);
+    if (!user) return sendJson(req, res, 401, { error: 'Unauthorized' });
+    try {
+      const body = await readJsonBody(req);
+      const updated = userManager.updateProfile(user.id, { displayName: body.displayName });
+      return sendJson(
+        req,
+        res,
+        200,
+        { ok: true, user: updated },
+        { 'Set-Cookie': issueUserCookie(req, updated) }
+      );
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
   }
 
   // Register a normal runner account
@@ -915,6 +936,8 @@ const server = http.createServer(async (req, res) => {
         url.pathname.startsWith('/join/') ||
         url.pathname === '/devices' ||
         url.pathname === '/devices/' ||
+        url.pathname === '/profile' ||
+        url.pathname === '/profile/' ||
         url.pathname === '/map' ||
         url.pathname === '/map/' ||
         url.pathname.endsWith('.html');

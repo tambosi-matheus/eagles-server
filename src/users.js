@@ -138,6 +138,18 @@ export class UserManager {
     return this._toPublicUser(user);
   }
 
+  updateProfile(userId, { displayName } = {}) {
+    const user = this.users.get(userId);
+    if (!user) throw new Error('User not found.');
+    const clean = String(displayName || '').trim();
+    if (!clean || clean.length > 60) {
+      throw new Error('Display name must be between 1 and 60 characters.');
+    }
+    user.displayName = clean;
+    this._save();
+    return this._toPublicUser(user);
+  }
+
   addDevice(userId, { deviceId, label, shownName, bib = '', color } = {}) {
     const user = this.users.get(userId);
     if (!user) throw new Error('User not found.');

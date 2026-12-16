@@ -85,3 +85,52 @@ test('LiveViewModel throttles and sends GPS fixes without DOM', async () => {
   assert.equal(sent[0].runnerId, 'mob-test-1');
   assert.equal(sent[0].source, 'device-gps');
 });
+
+import { ProfileViewModel } from '../public/mvvm/profile-viewmodel.js';
+import { LoginViewModel } from '../public/mvvm/login-viewmodel.js';
+
+test('ProfileViewModel loads stats and updates display name without DOM', async () => {
+  const mockApi = {
+    getMe: async () => ({ user: { id: 'u1', username: 'matheus', displayName: 'Matheus', role: 'admin' } }),
+    getMyDevices: async () => ({ devices: [{ deviceId: 'd1' }, { deviceId: 'd2' }] }),
+    getRuns: async () => ({ runs: [{ id: 'r1', subscribed: true }, { id: 'r2', subscribed: false }] }),
+    updateMe: async ({ displayName }) => ({ user: { id: 'u1', username: 'matheus', displayName, role: 'admin' } }),
+  };
+
+  const vm = new ProfileViewModel({ api: mockApi });
+  await vm.load();
+  assert.equal(vm.state.deviceCount, 2);
+  assert.equal(vm.state.subscribedRunCount, 1);
+
+  const ok = await vm.saveDisplayName('Matheus T.');
+  assert.equal(ok, true);
+  assert.equal(vm.state.user.displayName, 'Matheus T.');
+});
+
+test('LoginViewModel handles QR invite context and register -> onboarding pipeline', async () => {
+  const savedDevices = [];
+  const mockApi = {
+    register: async ({ displayName, username }) => ({
+      user: { id: 'u2', username, displayName, role: 'user' },
+    }),
+    saveMyDevice: async (d) => {
+      savedDevices.push(d);
+      return { devices: savedDevices };
+    },
+  };
+
+  const vm = new LoginViewModel({
+    api: mockApi,
+    deviceStore: mockDeviceStore,
+    nextUrl: '/join/CTBA-999',
+  });
+  assert.equal(vm.state.inviteCode, 'CTBA-999');
+  assert.equal(vm.state.step, 'auth');
+
+  await vm.register({ displayName: 'Carla', username: 'carla', password: 'secret' });
+  assert.equal(vm.state.step, 'onboarding');
+
+  await vm.completeOnboarding({ registerPhone: true });
+  assert.equal(vm.state.step, 'done');
+  assert.equal(savedDevices.length, 1);
+});

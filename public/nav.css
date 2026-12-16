@@ -1,13 +1,13 @@
-/* Shared mobile-first topbar & bottom tab navigation for Eagles Run Club web views */
+/* Shared mobile-first topbar & native-style 4-tab bottom navigation */
 .topbar {
-  min-height: 54px;
-  padding: max(8px, env(safe-area-inset-top)) 12px 8px;
+  min-height: 56px;
+  padding: max(8px, env(safe-area-inset-top)) 14px 8px;
 }
 
 .topbar-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
   flex: 1;
 }
@@ -26,18 +26,26 @@
 }
 
 .icon-btn {
-  min-height: 36px;
+  min-height: 38px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 11px;
+  gap: 6px;
+  padding: 6px 12px;
   font-size: 12px;
   font-weight: 700;
   border-radius: 10px;
   touch-action: manipulation;
+  text-decoration: none;
 }
 
-/* Mobile-first: pin primary navigation to bottom thumb zone (< 768px) */
+.nav-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+/* Mobile-first: native-style 4-tab bottom navigation (< 768px) */
 @media (max-width: 767px) {
   .topbar-nav {
     position: fixed;
@@ -46,38 +54,39 @@
     bottom: 0;
     z-index: 1200;
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     gap: 4px;
-    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
-    background: rgba(14, 14, 14, 0.96);
-    backdrop-filter: blur(12px);
-    border-top: 1px solid #262626;
+    padding: 6px 8px calc(8px + env(safe-area-inset-bottom));
+    background: rgba(12, 12, 12, 0.96);
+    backdrop-filter: blur(16px);
+    border-top: 1px solid #242424;
   }
 
   .topbar-nav .icon-btn {
-    min-height: 44px;
+    flex-direction: column;
+    gap: 3px;
+    min-height: 50px;
     width: 100%;
-    border-radius: 10px;
-    font-size: 12px;
-    font-weight: 800;
-    letter-spacing: 0.3px;
+    padding: 5px 4px;
+    border-radius: 12px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
     background: transparent;
     border-color: transparent;
-    color: #a3a3a3;
+    color: #8a8a8a;
   }
 
   .topbar-nav .icon-btn.active {
-    background: #ff4d00;
-    border-color: #ff4d00;
-    color: #0a0a0a;
+    background: rgba(255, 77, 0, 0.14);
+    border-color: transparent;
+    color: #ff4d00;
   }
-}
 
-/* Prevent iOS Safari auto-zoom on form controls */
-@media (max-width: 767px) {
   input[type='text'],
   input[type='password'],
   input[type='search'],
+  input[type='date'],
   select {
     font-size: 16px;
   }

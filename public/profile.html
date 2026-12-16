@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0A0A0A" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/png" href="/eagles-icon.png" />
+    <title>Profile · Eagles Run Club</title>
+    <link rel="stylesheet" href="/devices.css" />
+    <link rel="stylesheet" href="/nav.css" />
+    <link rel="stylesheet" href="/runs.css" />
+    <style>
+      .profile-hero {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+      .profile-avatar {
+        width: 58px;
+        height: 58px;
+        border-radius: 50%;
+        background: #ff4d00;
+        color: #0a0a0a;
+        display: grid;
+        place-items: center;
+        font-size: 20px;
+        font-weight: 900;
+        flex-shrink: 0;
+      }
+      .profile-name {
+        font-size: 19px;
+        font-weight: 800;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .stats-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+      .stat-card {
+        background: #141414;
+        border: 1px solid #2a2a2a;
+        border-radius: 14px;
+        padding: 14px;
+        text-decoration: none;
+        color: #fff;
+        display: grid;
+        gap: 4px;
+      }
+      .stat-value {
+        font-size: 24px;
+        font-weight: 900;
+        color: #ff4d00;
+      }
+      .stat-label {
+        font-size: 12px;
+        color: #a3a3a3;
+        font-weight: 600;
+      }
+      .ok-banner {
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: rgba(34, 197, 94, 0.16);
+        border: 1px solid rgba(34, 197, 94, 0.4);
+        color: #86efac;
+        font-size: 13px;
+      }
+      .btn-signout {
+        width: 100%;
+        padding: 13px;
+        border-radius: 12px;
+        border: 1px solid rgba(239, 68, 68, 0.5);
+        background: rgba(239, 68, 68, 0.12);
+        color: #fca5a5;
+        font-size: 14px;
+        font-weight: 800;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-title">
+        <img src="/eagles-icon.png" alt="Eagles Run Club" style="width:28px;height:28px;border-radius:50%;object-fit:cover;flex-shrink:0;" />
+        <span>Profile</span>
+      </div>
+      <div class="topbar-actions">
+        <nav class="topbar-nav" aria-label="Primary">
+          <a href="/" class="icon-btn">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>
+            <span>Live</span>
+          </a>
+          <a href="/runs" class="icon-btn">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19h16M5 15l4-6 4 4 6-8"/></svg>
+            <span>Runs</span>
+          </a>
+          <a href="/devices" class="icon-btn">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="2" width="10" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+            <span>Devices</span>
+          </a>
+          <a href="/profile" class="icon-btn active" aria-current="page">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.8-3.6 5-5 8-5s6.2 1.4 8 5"/></svg>
+            <span>Profile</span>
+          </a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="container runs-container">
+      <div id="alert-box" class="alert hidden" role="alert"></div>
+      <div id="ok-box" class="ok-banner hidden" role="status"></div>
+
+      <section class="panel-card">
+        <div class="profile-hero">
+          <div id="profile-avatar" class="profile-avatar">?</div>
+          <div>
+            <div class="profile-name">
+              <span id="profile-display-name">Loading…</span>
+              <span id="profile-role-pill" class="pill pill-accent">Runner</span>
+            </div>
+            <div id="profile-username" class="muted" style="font-size:13px;margin-top:2px;">@—</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="stats-grid">
+        <a href="/runs" class="stat-card">
+          <span id="stat-runs" class="stat-value">0</span>
+          <span class="stat-label">Subscribed Runs</span>
+        </a>
+        <a href="/devices" class="stat-card">
+          <span id="stat-devices" class="stat-value">0</span>
+          <span class="stat-label">My Devices</span>
+        </a>
+      </section>
+
+      <section class="panel-card">
+        <h2>Edit Profile</h2>
+        <form id="profile-edit-form" class="form-grid">
+          <label>
+            Default Display Name
+            <input id="input-display-name" type="text" maxlength="60" placeholder="Your name" required />
+          </label>
+          <button id="btn-save-profile" class="btn btn-primary" type="submit">Save Changes</button>
+        </form>
+      </section>
+
+      <section class="panel-card">
+        <button id="btn-signout" class="btn-signout" type="button">Sign Out</button>
+      </section>
+    </main>
+
+    <script type="module" src="/profile.js"></script>
+  </body>
+</html>
