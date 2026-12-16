@@ -57,7 +57,7 @@ const SESSION_SECRET =
     : 'eagles-local-dev-session-secret');
 const ALLOWED_ORIGINS = (
   process.env.ALLOWED_ORIGINS ||
-  'https://eaglesrunclub.com,https://www.eaglesrunclub.com,https://eagles.boomhut.dev,http://localhost:3000'
+  'https://eaglesraceclub.com,https://www.eaglesraceclub.com,https://admin.eaglesraceclub.com,https://eaglesrunclub.com,https://www.eaglesrunclub.com,https://eagles.boomhut.dev,http://localhost:3000'
 )
   .split(',')
   .map((s) => s.trim())
@@ -242,6 +242,14 @@ function issueUserCookie(req, user) {
   return buildSessionCookie(token, { secure: isHttpsRequest(req) });
 }
 
+function isPublicLandingHost(req) {
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(':')[0]
+    .trim()
+    .toLowerCase();
+  return host === 'eaglesraceclub.com' || host === 'www.eaglesraceclub.com';
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
 
@@ -264,6 +272,11 @@ const server = http.createServer(async (req, res) => {
         { 'Retry-After': String(limit.retryAfterSeconds) }
       );
     }
+  }
+
+  // Public landing page for root domain (eaglesraceclub.com / www.eaglesraceclub.com)
+  if (req.method === 'GET' && url.pathname === '/' && isPublicLandingHost(req)) {
+    return serveStatic(req, '/landing.html', res);
   }
 
   // Public login screen, brand icon + PWA manifest
