@@ -410,10 +410,11 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const { invite } = inviteManager.createInvite(body.email, admin?.id || 'admin');
       const delivery = await sendInviteEmail(invite);
-      log.info('inviteCreated', {
+      log.info('POST /api/invites', 'inviteCreated', {
         email: invite.email,
         code: invite.code,
         emailSent: delivery.sent,
+        emailNote: delivery.reason || '',
       });
       return sendJson(req, res, 201, {
         ok: true,
