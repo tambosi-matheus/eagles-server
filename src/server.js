@@ -10,6 +10,7 @@ import { RunManager } from './runs.js';
 import { RunnerStore } from './store.js';
 import { TrainingManager } from './trainings.js';
 import { UserManager } from './users.js';
+import { loadOpenBaoSecrets } from './openbao.js';
 import { createLogger } from './logger.js';
 import {
   buildClearSessionCookie,
@@ -1057,6 +1058,8 @@ const server = http.createServer(async (req, res) => {
 });
 
 async function start() {
+  await loadOpenBaoSecrets();
+
   if (db.enabled) {
     await db.init();
     await userManager.init();
@@ -1082,7 +1085,7 @@ async function start() {
     if (DEV_OPEN_AUTH) {
       log.warn(null, 'DEV_OPEN_AUTH is enabled (local development only — auto-signed in as ADM)');
     } else {
-      if (!process.env.SMTP_PASS) {
+      if (!process.env.SMTP_PASS && !process.env.SMTP_PASS_BASE64) {
         log.warn(null, 'Missing optional env var; invite emails disabled', { envVar: 'SMTP_PASS' });
       }
       if (!process.env.SESSION_SECRET) {

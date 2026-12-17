@@ -191,7 +191,9 @@ export async function sendInviteEmail({ email, code, appLink, webLink }) {
   const host = process.env.SMTP_HOST || 'smtp.hostinger.com';
   const port = Number(process.env.SMTP_PORT || 465);
   const user = process.env.SMTP_USER || 'contact@boomhut.dev';
-  const pass = process.env.SMTP_PASS || '';
+  const pass = process.env.SMTP_PASS_BASE64
+    ? Buffer.from(process.env.SMTP_PASS_BASE64, 'base64').toString('utf8')
+    : process.env.SMTP_PASS || '';
   const from = process.env.SMTP_FROM || `Eagles Run Club <${user}>`;
 
   if (!pass) {
