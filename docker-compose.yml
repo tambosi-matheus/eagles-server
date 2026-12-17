@@ -45,14 +45,16 @@ services:
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_PASS_BASE64: ${SMTP_PASS_BASE64:-}
       SMTP_FROM: ${SMTP_FROM:-Eagles Run Club <contact@boomhut.dev>}
-      OPENBAO_ADDR: ${OPENBAO_ADDR:-http://boomhut-secret-manager-openbao-1:8200}
+      OPENBAO_ADDR: ${OPENBAO_ADDR:-https://boomhut-secret-manager-openbao-1:8200}
       OPENBAO_TOKEN: ${OPENBAO_TOKEN:-}
       OPENBAO_SECRET_PATH: ${OPENBAO_SECRET_PATH:-secret/data/eagles-server/prod}
+      NODE_EXTRA_CA_CERTS: ${NODE_EXTRA_CA_CERTS:-/app/openbao-ca.crt}
     volumes:
       - ./data:/app/data:ro
       - ./auth:/app/auth
       - ./maps:/app/maps
       - ./state:/app/state
+      - /root/apps/boomhut-secret-manager/tls/server.crt:/app/openbao-ca.crt:ro
     expose:
       - "3000"
     networks:
