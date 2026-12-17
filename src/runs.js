@@ -189,6 +189,12 @@ export class RunManager {
       status: run.status || 'upcoming',
       isActiveRun: run.id === this.activeRunId,
       subscriberCount: subs.length,
+      subscribers: subs.map((s) => ({
+        userId: s.userId,
+        shownName: s.shownName,
+        bib: s.bib || '',
+        color: s.color || '#ff4d00',
+      })),
       subscribed: Boolean(mySub),
       mySubscription: mySub ? { ...mySub } : null,
       createdAt: run.createdAt,
