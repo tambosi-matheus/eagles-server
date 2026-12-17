@@ -394,7 +394,7 @@ const server = http.createServer(async (req, res) => {
 
   // Invites: admin list all invites
   if (req.method === 'GET' && url.pathname === '/api/invites') {
-    if (!isAdminRequest(req)) {
+    if (!isAdminUser(req)) {
       return sendJson(req, res, 403, { error: 'Admin access required' });
     }
     return sendJson(req, res, 200, { invites: inviteManager.listInvites() });
@@ -402,7 +402,7 @@ const server = http.createServer(async (req, res) => {
 
   // Invites: admin create and send member invite by email
   if (req.method === 'POST' && url.pathname === '/api/invites') {
-    if (!isAdminRequest(req)) {
+    if (!isAdminUser(req)) {
       return sendJson(req, res, 403, { error: 'Admin access required' });
     }
     const admin = getCurrentUser(req);
@@ -700,7 +700,7 @@ const server = http.createServer(async (req, res) => {
 
   // Admin: list all registered users (for assigning/editing training plans & member management)
   if (req.method === 'GET' && url.pathname === '/api/users') {
-    if (!isAdminRequest(req)) {
+    if (!isAdminUser(req)) {
       return sendJson(req, res, 403, { error: 'Admin access required' });
     }
     return sendJson(req, res, 200, { users: userManager.listUsers() });
@@ -708,7 +708,7 @@ const server = http.createServer(async (req, res) => {
 
   // Admin: activate or deactivate a non-admin user
   if (req.method === 'POST' && url.pathname === '/api/users/status') {
-    if (!isAdminRequest(req)) {
+    if (!isAdminUser(req)) {
       return sendJson(req, res, 403, { error: 'Admin access required' });
     }
     try {
@@ -730,7 +730,7 @@ const server = http.createServer(async (req, res) => {
     if (!user) return sendJson(req, res, 401, { error: 'Unauthorized' });
     const requestedUserId = url.searchParams.get('userId');
     const targetUserId =
-      requestedUserId && isAdminRequest(req) ? requestedUserId : user.id;
+      requestedUserId && isAdminUser(req) ? requestedUserId : user.id;
     return sendJson(req, res, 200, {
       plan: trainingManager.getPlan(targetUserId),
     });
@@ -738,7 +738,7 @@ const server = http.createServer(async (req, res) => {
 
   // Trainings: admin update plan goal / weekly target for a user
   if (req.method === 'POST' && url.pathname === '/api/trainings/plan') {
-    if (!isAdminRequest(req)) {
+    if (!isAdminUser(req)) {
       return sendJson(req, res, 403, { error: 'Admin access required' });
     }
     const current = getCurrentUser(req);
@@ -757,7 +757,7 @@ const server = http.createServer(async (req, res) => {
 
   // Trainings: admin add or edit a workout in a user's plan
   if (req.method === 'POST' && url.pathname === '/api/trainings/workout') {
-    if (!isAdminRequest(req)) {
+    if (!isAdminUser(req)) {
       return sendJson(req, res, 403, { error: 'Admin access required' });
     }
     const current = getCurrentUser(req);
@@ -779,7 +779,7 @@ const server = http.createServer(async (req, res) => {
 
   // Trainings: admin delete a workout from a user's plan
   if (req.method === 'POST' && url.pathname === '/api/trainings/workout/delete') {
-    if (!isAdminRequest(req)) {
+    if (!isAdminUser(req)) {
       return sendJson(req, res, 403, { error: 'Admin access required' });
     }
     const current = getCurrentUser(req);
@@ -803,7 +803,7 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = await readJsonBody(req);
       const targetUserId =
-        body.userId && isAdminRequest(req) ? body.userId : user.id;
+        body.userId && isAdminUser(req) ? body.userId : user.id;
       const result = trainingManager.toggleWorkoutCompleted(targetUserId, {
         weekId: body.weekId,
         workoutId: body.workoutId,
@@ -825,7 +825,7 @@ const server = http.createServer(async (req, res) => {
 
   // Trainings: admin create/update Modelo Pronto
   if (req.method === 'POST' && url.pathname === '/api/trainings/templates') {
-    if (!isAdminRequest(req)) {
+    if (!isAdminUser(req)) {
       return sendJson(req, res, 403, { error: 'Admin access required' });
     }
     try {
@@ -839,7 +839,7 @@ const server = http.createServer(async (req, res) => {
 
   // Trainings: admin delete Modelo Pronto
   if (req.method === 'POST' && url.pathname === '/api/trainings/templates/delete') {
-    if (!isAdminRequest(req)) {
+    if (!isAdminUser(req)) {
       return sendJson(req, res, 403, { error: 'Admin access required' });
     }
     try {
