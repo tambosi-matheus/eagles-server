@@ -136,8 +136,18 @@ export class InviteManager {
       throw new Error('Please enter a valid email address.');
     }
 
-    const rawCode = makeRawInviteDigits();
     const now = Date.now();
+    for (const existing of this.invites.values()) {
+      if (
+        normalizeEmail(existing.email) === cleanEmail &&
+        !existing.usedAt &&
+        (!existing.expiresAt || existing.expiresAt > now)
+      ) {
+        throw new Error('An active invite has already been sent to this email.');
+      }
+    }
+
+    const rawCode = makeRawInviteDigits();
     const invite = {
       rawCode,
       email: cleanEmail,
@@ -180,6 +190,22 @@ export class InviteManager {
     return Array.from(this.invites.values())
       .map((inv) => this._toPublic(inv))
       .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  }
+
+  deleteInvite(code) {
+    const raw = stripInvitePrefix(code);
+    const inv = this.invites.get(raw);
+    if (!inv) return { deleted: false, invites: this.listInvites() };
+    if (inv.usedAt) {
+      throw new Error('Cannot delete an invite that has already been accepted.');
+    }
+    this.invites.delete(raw);
+    if (this.db?.enabled) {
+      this.db.persist('member_invites.delete', 'DELETE FROM member_invites WHERE code = $1', [raw]);
+    } else {
+      this._save();
+    }
+    return { deleted: true, invites: this.listInvites() };
   }
 }
 

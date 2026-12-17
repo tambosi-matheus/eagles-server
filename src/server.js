@@ -409,6 +409,19 @@ const server = http.createServer(async (req, res) => {
     const admin = getCurrentUser(req);
     try {
       const body = await readJsonBody(req);
+      const cleanEmail = String(body.email || '').trim().toLowerCase();
+      const existingUser = userManager
+        .listUsers()
+        .find(
+          (u) =>
+            String(u.email || '').trim().toLowerCase() === cleanEmail ||
+            String(u.username || '').trim().toLowerCase() === cleanEmail
+        );
+      if (existingUser) {
+        return sendJson(req, res, 400, {
+          error: 'A user with this email is already registered.',
+        });
+      }
       const { invite } = inviteManager.createInvite(body.email, admin?.id || 'admin');
       const delivery = await sendInviteEmail(invite);
       log.info('POST /api/invites', 'inviteCreated', {
@@ -423,6 +436,20 @@ const server = http.createServer(async (req, res) => {
         emailSent: delivery.sent,
         emailNote: delivery.reason || null,
       });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  // Invites: admin delete a pending (unconsumed) invite
+  if (req.method === 'POST' && url.pathname === '/api/invites/delete') {
+    if (!isAdminUser(req)) {
+      return sendJson(req, res, 403, { error: 'Admin access required' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      const result = inviteManager.deleteInvite(body.code);
+      return sendJson(req, res, 200, { ok: true, ...result });
     } catch (err) {
       return sendJson(req, res, 400, { error: err.message });
     }
