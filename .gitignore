@@ -1,5 +1,10 @@
 node_modules/
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.cms
 auth/
 maps/
 .DS_Store

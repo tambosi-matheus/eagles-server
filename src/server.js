@@ -1081,11 +1081,18 @@ async function start() {
     });
     if (DEV_OPEN_AUTH) {
       log.warn(null, 'DEV_OPEN_AUTH is enabled (local development only — auto-signed in as ADM)');
+    } else {
+      if (!process.env.SMTP_PASS) {
+        log.warn(null, 'Missing optional env var; invite emails disabled', { envVar: 'SMTP_PASS' });
+      }
+      if (!process.env.SESSION_SECRET) {
+        log.warn(null, 'Missing env var; using ephemeral session secret', { envVar: 'SESSION_SECRET' });
+      }
     }
   });
 }
 
 start().catch((err) => {
-  log.error(null, 'Fatal startup error', { error: err.message });
+  log.fatal(null, 'Fatal startup error', { error: err.message });
   process.exit(1);
 });
