@@ -369,6 +369,40 @@ export class RunManager {
     return this._formatRun(run);
   }
 
+  updateRun(runId, { name, date, city, distanceLabel, mapId, stages, bannerActive }) {
+    const run = this.runs.get(runId);
+    if (!run) throw new Error('Run not found.');
+
+    if (typeof name === 'string' && name.trim()) {
+      run.name = name.trim().slice(0, 80);
+    }
+
+    const nextStages = Array.isArray(stages)
+      ? normalizeStages(stages, date || run.date, distanceLabel || run.distanceLabel, mapId || run.mapId)
+          .filter((s) => this.mapManager?.maps?.has(s.mapId))
+      : run.stages;
+
+    if (Array.isArray(nextStages) && nextStages.length > 0) {
+      run.stages = nextStages;
+      run.mapId = nextStages[0].mapId;
+      const uniqueDates = Array.from(new Set(nextStages.map((s) => s.date).filter(Boolean)));
+      const uniqueDists = Array.from(new Set(nextStages.map((s) => s.distanceLabel).filter(Boolean)));
+      run.date = String(date ?? uniqueDates.join(' · ')).trim().slice(0, 60);
+      run.distanceLabel = String(distanceLabel ?? uniqueDists.join(' · ')).trim().slice(0, 48);
+    } else {
+      if (typeof date === 'string') run.date = date.trim().slice(0, 60);
+      if (typeof distanceLabel === 'string') run.distanceLabel = distanceLabel.trim().slice(0, 48);
+      if (mapId && this.mapManager?.maps?.has(mapId)) run.mapId = mapId;
+    }
+
+    if (typeof city === 'string') run.city = city.trim().slice(0, 60);
+    if (typeof bannerActive === 'boolean') run.bannerActive = bannerActive;
+
+    this._persistRun(run);
+    this.syncActiveByDate();
+    return this._formatRun(run);
+  }
+
   setActiveRun(runId) {
     const run = this.runs.get(runId);
     if (!run) throw new Error('Run not found.');

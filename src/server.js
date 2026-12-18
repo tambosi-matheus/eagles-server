@@ -646,6 +646,29 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // Runs: ADM updates an existing run
+  if (req.method === 'POST' && url.pathname === '/api/runs/update') {
+    if (!isAdminUser(req)) {
+      return sendJson(req, res, 403, { error: 'Admin role required.' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      const run = runManager.updateRun(body.runId, {
+        name: body.name,
+        date: body.date,
+        city: body.city,
+        distanceLabel: body.distanceLabel,
+        mapId: body.mapId,
+        stages: body.stages,
+        bannerActive: typeof body.bannerActive === 'boolean' ? body.bannerActive : undefined,
+      });
+      store.recomputeAll();
+      return sendJson(req, res, 200, { ok: true, run, runs: runManager.listRuns(getCurrentUser(req)?.id) });
+    } catch (err) {
+      return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
   // Runs: ADM selects active run
   if (req.method === 'POST' && url.pathname === '/api/runs/select') {
     if (!isAdminUser(req)) {
