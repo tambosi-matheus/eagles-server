@@ -11,8 +11,11 @@ CREATE TABLE IF NOT EXISTS users (
   display_name TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'user',
   password_hash TEXT,
+  photo_url TEXT NOT NULL DEFAULT '',
   created_at BIGINT NOT NULL
 );
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS photo_url TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS user_devices (
   device_id TEXT PRIMARY KEY,

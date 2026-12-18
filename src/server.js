@@ -318,6 +318,7 @@ const server = http.createServer(async (req, res) => {
       const updated = userManager.updateProfile(user.id, {
         displayName: body.displayName,
         birthDate: body.birthDate,
+        photoUrl: body.photoUrl,
       });
       return sendJson(
         req,

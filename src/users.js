@@ -45,7 +45,7 @@ export class UserManager {
   async init() {
     if (!this.db?.enabled) return;
     const { rows: userRows } = await this.db.query(
-      'SELECT id, username, display_name, role, password_hash, created_at FROM users'
+      'SELECT id, username, display_name, role, password_hash, photo_url, created_at FROM users'
     );
     const { rows: devRows } = await this.db.query(
       'SELECT device_id, user_id, label, shown_name, bib, color, device_type, can_share_location, created_at FROM user_devices ORDER BY created_at ASC'
@@ -60,6 +60,7 @@ export class UserManager {
         role: r.role,
         active: true,
         passwordHash: r.password_hash,
+        photoUrl: r.photo_url || '',
         devices: [],
         createdAt: Number(r.created_at),
       });
@@ -85,14 +86,15 @@ export class UserManager {
     if (this.db?.enabled) {
       this.db.persist(
         'users.upsert',
-        `INSERT INTO users (id, username, display_name, role, password_hash, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        `INSERT INTO users (id, username, display_name, role, password_hash, photo_url, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (id) DO UPDATE SET
            username = EXCLUDED.username,
            display_name = EXCLUDED.display_name,
            role = EXCLUDED.role,
-           password_hash = EXCLUDED.password_hash`,
-        [u.id, u.username, u.displayName, u.role, u.passwordHash || null, u.createdAt]
+           password_hash = EXCLUDED.password_hash,
+           photo_url = EXCLUDED.photo_url`,
+        [u.id, u.username, u.displayName, u.role, u.passwordHash || null, u.photoUrl || '', u.createdAt]
       );
     } else {
       this._save();
@@ -168,6 +170,7 @@ export class UserManager {
       email: u.email || u.username,
       displayName: u.displayName,
       birthDate: u.birthDate || '',
+      photoUrl: u.photoUrl || '',
       role: u.role,
       active: u.active !== false,
       devices: u.devices.map((d) => ({ ...d })),
@@ -264,16 +267,28 @@ export class UserManager {
     return this._toPublicUser(user);
   }
 
-  updateProfile(userId, { displayName, birthDate } = {}) {
+  updateProfile(userId, { displayName, birthDate, photoUrl } = {}) {
     const user = this.users.get(userId);
     if (!user) throw new Error('User not found.');
-    const clean = String(displayName || '').trim();
-    if (!clean || clean.length > 60) {
-      throw new Error('Display name must be between 1 and 60 characters.');
+    if (displayName !== undefined) {
+      const clean = String(displayName || '').trim();
+      if (!clean || clean.length > 60) {
+        throw new Error('Display name must be between 1 and 60 characters.');
+      }
+      user.displayName = clean;
     }
-    user.displayName = clean;
     if (birthDate !== undefined) {
       user.birthDate = String(birthDate || '').trim().slice(0, 20);
+    }
+    if (photoUrl !== undefined) {
+      const rawPhoto = String(photoUrl || '').trim();
+      if (rawPhoto && !/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(rawPhoto) && !/^https?:\/\//i.test(rawPhoto)) {
+        throw new Error('Invalid profile photo format.');
+      }
+      if (rawPhoto.length > 250000) {
+        throw new Error('Profile photo is too large (max ~180 KB).');
+      }
+      user.photoUrl = rawPhoto;
     }
     this._persistUser(user);
     return this._toPublicUser(user);
