@@ -2,13 +2,21 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-function makeInviteCode(name = 'RUN') {
-  const prefix = String(name)
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, '')
-    .slice(0, 6) || 'EAGLES';
-  const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
-  return `${prefix}-${rand}`;
+function makeRunCode(existingRuns) {
+  for (let i = 0; i < 20; i++) {
+    const candidate = `RUN-${crypto.randomInt(10000, 100000)}`;
+    let taken = false;
+    if (existingRuns) {
+      for (const r of existingRuns.values()) {
+        if (r.inviteCode === candidate) {
+          taken = true;
+          break;
+        }
+      }
+    }
+    if (!taken) return candidate;
+  }
+  return `RUN-${crypto.randomInt(10000, 100000)}`;
 }
 
 function todayLocalIso() {
@@ -73,7 +81,9 @@ export class RunManager {
     this.activeRunId = null;
     for (const r of runRows) {
       const stages = normalizeStages(r.stages, r.date, r.distance_label, r.map_id);
-      this.runs.set(r.id, {
+      const needsCodeMigration = !/^RUN-\d{5}$/.test(String(r.invite_code || ''));
+      const inviteCode = needsCodeMigration ? makeRunCode(this.runs) : r.invite_code;
+      const runObj = {
         id: r.id,
         name: r.name,
         date: r.date || '',
@@ -81,12 +91,19 @@ export class RunManager {
         distanceLabel: r.distance_label || '',
         mapId: r.map_id,
         stages,
-        inviteCode: r.invite_code,
+        inviteCode,
         bannerActive: Boolean(r.banner_active),
         status: r.status || 'live',
         createdAt: Number(r.created_at),
         subscriptions: {},
-      });
+      };
+      this.runs.set(r.id, runObj);
+      if (needsCodeMigration) {
+        this.db.persist('runs.migrateCode', 'UPDATE runs SET invite_code = $1 WHERE id = $2', [
+          inviteCode,
+          r.id,
+        ]);
+      }
       if (r.is_active) this.activeRunId = r.id;
     }
     for (const s of subRows) {
@@ -200,7 +217,7 @@ export class RunManager {
       city: primary.city || 'Curitiba',
       distanceLabel: primary.distanceLabel || `${(primary.totalMeters / 1000).toFixed(0)}k`,
       mapId: primary.id,
-      inviteCode: makeInviteCode(primary.distanceLabel || 'EAGLES'),
+      inviteCode: makeRunCode(this.runs),
       bannerActive: true,
       status: 'live',
       createdAt: Date.now(),
@@ -323,10 +340,12 @@ export class RunManager {
   }
 
   findByInviteCode(code, currentUserId = null) {
-    const needle = String(code || '').trim().toUpperCase();
-    if (!needle) return null;
+    const raw = String(code || '').trim().toUpperCase();
+    if (!raw) return null;
+    const normalized = /^RUN-/.test(raw) ? raw : `RUN-${raw}`;
     for (const r of this.runs.values()) {
-      if (r.inviteCode.toUpperCase() === needle || r.id === code) {
+      const codeUpper = String(r.inviteCode || '').toUpperCase();
+      if (codeUpper === raw || codeUpper === normalized || r.id === code) {
         return this._formatRun(r, currentUserId);
       }
     }
@@ -357,7 +376,7 @@ export class RunManager {
       distanceLabel: String(distanceLabel || uniqueDists.join(' · ') || map.distanceLabel || '').trim().slice(0, 48),
       mapId: firstStage.mapId,
       stages: normalizedStages,
-      inviteCode: makeInviteCode(cleanName),
+      inviteCode: makeRunCode(this.runs),
       bannerActive: Boolean(bannerActive),
       status: 'upcoming',
       createdAt: Date.now(),
