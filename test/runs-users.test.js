@@ -39,7 +39,7 @@ test('UserManager registers users, authenticates passwords, and manages multiple
   assert.equal(reloaded.listDevices(created.id)[0].deviceId, d1.deviceId);
 });
 
-test('RunManager creates runs with QR invite codes and subscribes users with chosen devices & shown name', () => {
+test('RunManager creates runs with QR invite codes and subscribes users with chosen devices & shown name', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eagles-runs-'));
   const mapManager = new MapManager({
     mapsDir: path.join(tmpDir, 'maps'),
@@ -50,7 +50,7 @@ test('RunManager creates runs with QR invite codes and subscribes users with cho
     mapManager,
   });
 
-  const created = runs.createRun({
+  const created = await runs.createRun({
     name: 'Curitiba Night 10K',
     distanceLabel: '10k',
     city: 'Curitiba',

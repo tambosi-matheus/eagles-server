@@ -5,12 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { InviteManager } from '../src/invites.js';
 
-test('InviteManager creates, validates, redeems, and persists member invites', () => {
+test('InviteManager creates, validates, redeems, and persists member invites', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eagles-invites-'));
   const storeFile = path.join(tmpDir, 'invites.json');
 
   const im = new InviteManager({ storeFile });
-  const { invite } = im.createInvite('Runner@Example.com', 'admin');
+  const { invite } = await im.createInvite('Runner@Example.com', 'admin');
   assert.equal(invite.email, 'runner@example.com');
   assert.match(invite.code, /^EAGLES-\d{5}$/);
   assert.match(invite.rawCode, /^\d{5}$/);
