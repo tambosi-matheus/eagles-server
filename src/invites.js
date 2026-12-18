@@ -130,7 +130,23 @@ export class InviteManager {
     };
   }
 
-  createInvite(email, createdBy = 'admin') {
+  async _generateUniqueRawCode(maxAttempts = 5) {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const rawCode = makeRawInviteDigits();
+      if (this.invites.has(rawCode)) continue;
+      if (this.db?.enabled) {
+        const { rows } = await this.db.query(
+          'SELECT 1 FROM member_invites WHERE code = $1 LIMIT 1',
+          [rawCode]
+        );
+        if (rows.length > 0) continue;
+      }
+      return rawCode;
+    }
+    throw new Error('Could not generate a unique invite code. Please try again.');
+  }
+
+  async createInvite(email, createdBy = 'admin') {
     const cleanEmail = normalizeEmail(email);
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       throw new Error('Please enter a valid email address.');
@@ -147,7 +163,7 @@ export class InviteManager {
       }
     }
 
-    const rawCode = makeRawInviteDigits();
+    const rawCode = await this._generateUniqueRawCode(5);
     const invite = {
       rawCode,
       email: cleanEmail,

@@ -422,7 +422,7 @@ const server = http.createServer(async (req, res) => {
           error: 'A user with this email is already registered.',
         });
       }
-      const { invite } = inviteManager.createInvite(body.email, admin?.id || 'admin');
+      const { invite } = await inviteManager.createInvite(body.email, admin?.id || 'admin');
       const delivery = await sendInviteEmail(invite);
       log.info('POST /api/invites', 'inviteCreated', {
         email: invite.email,
@@ -630,7 +630,7 @@ const server = http.createServer(async (req, res) => {
         });
         mapId = createdMap.id;
       }
-      const run = runManager.createRun({
+      const run = await runManager.createRun({
         name: body.name,
         date: body.date,
         city: body.city,

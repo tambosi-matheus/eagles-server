@@ -352,7 +352,30 @@ export class RunManager {
     return null;
   }
 
-  createRun({ name, date = '', city = '', distanceLabel = '', mapId, stages = [], bannerActive = true }) {
+  async _generateUniqueRunCode(maxAttempts = 5) {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const candidate = `RUN-${crypto.randomInt(10000, 100000)}`;
+      let taken = false;
+      for (const r of this.runs.values()) {
+        if (r.inviteCode === candidate) {
+          taken = true;
+          break;
+        }
+      }
+      if (taken) continue;
+      if (this.db?.enabled) {
+        const { rows } = await this.db.query(
+          'SELECT 1 FROM runs WHERE invite_code = $1 LIMIT 1',
+          [candidate]
+        );
+        if (rows.length > 0) continue;
+      }
+      return candidate;
+    }
+    throw new Error('Could not generate a unique run code. Please try again.');
+  }
+
+  async createRun({ name, date = '', city = '', distanceLabel = '', mapId, stages = [], bannerActive = true }) {
     const cleanName = String(name || '').trim();
     if (!cleanName) throw new Error('Run name is required.');
 
@@ -368,6 +391,7 @@ export class RunManager {
     const uniqueDates = Array.from(new Set(normalizedStages.map((s) => s.date).filter(Boolean)));
     const uniqueDists = Array.from(new Set(normalizedStages.map((s) => s.distanceLabel).filter(Boolean)));
     const id = `run-${crypto.randomBytes(5).toString('hex')}`;
+    const inviteCode = await this._generateUniqueRunCode(5);
     const run = {
       id,
       name: cleanName.slice(0, 80),
@@ -376,7 +400,7 @@ export class RunManager {
       distanceLabel: String(distanceLabel || uniqueDists.join(' · ') || map.distanceLabel || '').trim().slice(0, 48),
       mapId: firstStage.mapId,
       stages: normalizedStages,
-      inviteCode: makeRunCode(this.runs),
+      inviteCode,
       bannerActive: Boolean(bannerActive),
       status: 'upcoming',
       createdAt: Date.now(),
