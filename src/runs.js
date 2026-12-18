@@ -57,9 +57,10 @@ function normalizeStages(stages, fallbackDate = '', fallbackDist = '', fallbackM
  * QR invite codes, in-app banner visibility, and user subscriptions.
  */
 export class RunManager {
-  constructor({ storeFile, mapManager, db = null }) {
+  constructor({ storeFile, mapManager, userManager = null, db = null }) {
     this.storeFile = storeFile;
     this.mapManager = mapManager;
+    this.userManager = userManager;
     this.db = db;
     this.runs = new Map(); // runId -> run
     this.activeRunId = null;
@@ -318,6 +319,7 @@ export class RunManager {
         shownName: s.shownName,
         bib: s.bib || '',
         color: s.color || '#ff4d00',
+        photoUrl: this.userManager?.users?.get(s.userId)?.photoUrl || '',
         stageIds: Array.isArray(s.stageIds) ? s.stageIds : [],
       })),
       subscribed: Boolean(mySub),

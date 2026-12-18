@@ -96,6 +96,7 @@ const userManager = new UserManager({
 const runManager = new RunManager({
   storeFile: path.join(STATE_DIR, 'runs.json'),
   mapManager,
+  userManager,
   db,
 });
 const trainingManager = new TrainingManager({
