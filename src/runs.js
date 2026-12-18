@@ -67,7 +67,7 @@ export class RunManager {
       'SELECT id, name, date, city, distance_label, map_id, invite_code, banner_active, status, is_active, stages, created_at FROM runs ORDER BY created_at ASC'
     );
     const { rows: subRows } = await this.db.query(
-      'SELECT run_id, user_id, shown_name, bib, color, device_ids, subscribed_at, updated_at FROM run_subscriptions'
+      'SELECT run_id, user_id, shown_name, bib, color, device_ids, stage_ids, subscribed_at, updated_at FROM run_subscriptions'
     );
     this.runs.clear();
     this.activeRunId = null;
@@ -98,6 +98,7 @@ export class RunManager {
           bib: s.bib || '',
           color: s.color || '#ff4d00',
           deviceIds: Array.isArray(s.device_ids) ? s.device_ids : [],
+          stageIds: Array.isArray(s.stage_ids) ? s.stage_ids : [],
           subscribedAt: Number(s.subscribed_at),
           updatedAt: Number(s.updated_at),
         };
@@ -300,6 +301,7 @@ export class RunManager {
         shownName: s.shownName,
         bib: s.bib || '',
         color: s.color || '#ff4d00',
+        stageIds: Array.isArray(s.stageIds) ? s.stageIds : [],
       })),
       subscribed: Boolean(mySub),
       mySubscription: mySub ? { ...mySub } : null,
@@ -412,13 +414,20 @@ export class RunManager {
    * Subscribe (or update subscription) for a user on a specific run.
    * Users choose their shown name, optional bib/color, and which of their devices to track.
    */
-  subscribeUser(runId, userId, { shownName, bib = '', color = '#ff4d00', deviceIds = [] } = {}) {
+  subscribeUser(
+    runId,
+    userId,
+    { shownName, bib = '', color = '#ff4d00', deviceIds = [], stageIds = [] } = {}
+  ) {
     const run = this.runs.get(runId);
     if (!run) throw new Error('Run not found.');
     const cleanName = String(shownName || '').trim();
     if (!cleanName) throw new Error('Shown name is required.');
     const cleanDevices = Array.isArray(deviceIds)
       ? Array.from(new Set(deviceIds.map((d) => String(d || '').trim()).filter(Boolean)))
+      : [];
+    const cleanStages = Array.isArray(stageIds)
+      ? Array.from(new Set(stageIds.map((s) => String(s || '').trim()).filter(Boolean)))
       : [];
 
     run.subscriptions[userId] = {
@@ -427,15 +436,23 @@ export class RunManager {
       bib: String(bib || '').trim().slice(0, 16),
       color: typeof color === 'string' && color.trim() ? color.trim() : '#ff4d00',
       deviceIds: cleanDevices,
+      stageIds: cleanStages,
       subscribedAt: run.subscriptions[userId]?.subscribedAt || Date.now(),
       updatedAt: Date.now(),
     };
 
-    // Assign each selected device to this run's map so snapping uses the run's track
-    if (this.mapManager && run.mapId) {
+    const runStages = normalizeStages(run.stages, run.date, run.distanceLabel, run.mapId);
+    const chosenStage =
+      runStages.find((s) => cleanStages.includes(s.id) && s.date === todayLocalIso()) ||
+      runStages.find((s) => cleanStages.includes(s.id)) ||
+      runStages[0];
+    const targetMapId = chosenStage?.mapId || run.mapId;
+
+    // Assign each selected device to the chosen distance's map so snapping uses that track
+    if (this.mapManager && targetMapId) {
       for (const devId of cleanDevices) {
         try {
-          this.mapManager.assignDevice(devId, run.mapId);
+          this.mapManager.assignDevice(devId, targetMapId);
         } catch {
           // Ignore if map not open
         }
@@ -446,13 +463,14 @@ export class RunManager {
     if (this.db?.enabled) {
       this.db.persist(
         'run_subscriptions.upsert',
-        `INSERT INTO run_subscriptions (run_id, user_id, shown_name, bib, color, device_ids, subscribed_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
+        `INSERT INTO run_subscriptions (run_id, user_id, shown_name, bib, color, device_ids, stage_ids, subscribed_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9)
          ON CONFLICT (run_id, user_id) DO UPDATE SET
            shown_name = EXCLUDED.shown_name,
            bib = EXCLUDED.bib,
            color = EXCLUDED.color,
            device_ids = EXCLUDED.device_ids,
+           stage_ids = EXCLUDED.stage_ids,
            updated_at = EXCLUDED.updated_at`,
         [
           runId,
@@ -461,6 +479,7 @@ export class RunManager {
           sub.bib,
           sub.color,
           JSON.stringify(sub.deviceIds),
+          JSON.stringify(sub.stageIds),
           sub.subscribedAt,
           sub.updatedAt,
         ]

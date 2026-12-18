@@ -53,10 +53,13 @@ CREATE TABLE IF NOT EXISTS run_subscriptions (
   bib TEXT NOT NULL DEFAULT '',
   color TEXT NOT NULL DEFAULT '#ff4d00',
   device_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  stage_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
   subscribed_at BIGINT NOT NULL,
   updated_at BIGINT NOT NULL,
   PRIMARY KEY (run_id, user_id)
 );
+
+ALTER TABLE run_subscriptions ADD COLUMN IF NOT EXISTS stage_ids JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE TABLE IF NOT EXISTS training_plans (
   user_id TEXT PRIMARY KEY,

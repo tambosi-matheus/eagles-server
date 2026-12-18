@@ -700,6 +700,7 @@ const server = http.createServer(async (req, res) => {
         bib: body.bib,
         color: body.color,
         deviceIds: body.deviceIds,
+        stageIds: body.stageIds,
       });
       // Update shown name on any already-live runners belonging to this subscription
       for (const devId of run.mySubscription?.deviceIds || []) {
