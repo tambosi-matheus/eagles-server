@@ -26,20 +26,11 @@ jobs:
       - name: Configure SSH
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          VPS_HOST: ${{ secrets.VPS_HOST }}
         run: |
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
-          for i in 1 2 3; do
-            if ssh-keyscan -T 20 -H "$VPS_HOST" >> ~/.ssh/known_hosts && [ -s ~/.ssh/known_hosts ]; then
-              break
-            fi
-            echo "ssh-keyscan attempt $i failed, retrying in 5s..."
-            sleep 5
-          done
-          test -s ~/.ssh/known_hosts
 
       - name: Sync files and deploy container
         env:
@@ -47,7 +38,8 @@ jobs:
           VPS_USER: ${{ secrets.VPS_USER }}
           INGEST_API_KEY: ${{ secrets.INGEST_API_KEY }}
         run: |
-          ssh -i ~/.ssh/id_ed25519 "${VPS_USER}@${VPS_HOST}" "mkdir -p /root/apps/eagles-server"
+          SSH_OPTS="-i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
+          ssh $SSH_OPTS "${VPS_USER}@${VPS_HOST}" "mkdir -p /root/apps/eagles-server"
           rsync -az --delete \
             --exclude '.git' \
             --exclude '.github' \
@@ -55,10 +47,10 @@ jobs:
             --exclude 'auth' \
             --exclude 'maps' \
             --exclude 'node_modules' \
-            -e "ssh -i ~/.ssh/id_ed25519" \
+            -e "ssh $SSH_OPTS" \
             ./ "${VPS_USER}@${VPS_HOST}:/root/apps/eagles-server/"
 
-          ssh -i ~/.ssh/id_ed25519 "${VPS_USER}@${VPS_HOST}" bash -s <<EOF
+          ssh $SSH_OPTS "${VPS_USER}@${VPS_HOST}" bash -s <<EOF
             set -euo pipefail
             cd /root/apps/eagles-server
             touch .env
