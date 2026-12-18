@@ -285,8 +285,8 @@ export class UserManager {
       if (rawPhoto && !/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(rawPhoto) && !/^https?:\/\//i.test(rawPhoto)) {
         throw new Error('Invalid profile photo format.');
       }
-      if (rawPhoto.length > 250000) {
-        throw new Error('Profile photo is too large (max ~180 KB).');
+      if (rawPhoto.length > 350000) {
+        throw new Error('Profile photo is too large (max ~250 KB).');
       }
       user.photoUrl = rawPhoto;
     }
