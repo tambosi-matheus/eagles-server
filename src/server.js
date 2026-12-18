@@ -11,6 +11,7 @@ import { RunnerStore } from './store.js';
 import { TrainingManager } from './trainings.js';
 import { UserManager } from './users.js';
 import { loadOpenBaoSecrets } from './openbao.js';
+import { StravaClient } from './strava.js';
 import { createLogger } from './logger.js';
 import {
   buildClearSessionCookie,
@@ -107,6 +108,7 @@ const inviteManager = new InviteManager({
   storeFile: path.join(STATE_DIR, 'invites.json'),
   db,
 });
+const stravaClient = new StravaClient();
 const store = new RunnerStore(mapManager);
 
 const apiLimiter = createRateLimiter({ windowMs: 60_000, max: 300 });
@@ -902,6 +904,32 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, 200, { ok: true, ...result });
     } catch (err) {
       return sendJson(req, res, 400, { error: err.message });
+    }
+  }
+
+  // Strava integration status (booleans only, never exposes tokens)
+  if (req.method === 'GET' && url.pathname === '/api/strava/status') {
+    if (!canReadAppApi(req, url.pathname)) {
+      return sendJson(req, res, 401, { error: 'Unauthorized' });
+    }
+    return sendJson(req, res, 200, stravaClient.getStatus());
+  }
+
+  // Strava athlete stats + recent running activities
+  if (req.method === 'GET' && url.pathname === '/api/strava/summary') {
+    if (!canReadAppApi(req, url.pathname)) {
+      return sendJson(req, res, 401, { error: 'Unauthorized' });
+    }
+    try {
+      const summary = await stravaClient.getSummary();
+      return sendJson(req, res, 200, summary);
+    } catch (err) {
+      log.warn('strava.summary', 'Strava summary fetch failed', { error: err.message });
+      return sendJson(req, res, 502, {
+        connected: false,
+        status: stravaClient.getStatus(),
+        error: 'Could not load Strava data.',
+      });
     }
   }
 
