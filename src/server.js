@@ -636,6 +636,7 @@ const server = http.createServer(async (req, res) => {
         city: body.city,
         distanceLabel: body.distanceLabel,
         mapId,
+        stages: body.stages,
         bannerActive: body.bannerActive !== false,
       });
       store.recomputeAll();
@@ -884,6 +885,7 @@ const server = http.createServer(async (req, res) => {
     if (!canReadAppApi(req, url.pathname)) {
       return sendJson(req, res, 401, { error: 'Unauthorized' });
     }
+    runManager.syncActiveByDate();
     return sendJson(req, res, 200, mapManager.getPublicRoutePayload());
   }
 

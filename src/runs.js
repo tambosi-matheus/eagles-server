@@ -11,9 +11,42 @@ function makeInviteCode(name = 'RUN') {
   return `${prefix}-${rand}`;
 }
 
+function todayLocalIso() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: process.env.RUN_TIMEZONE || 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function normalizeStages(stages, fallbackDate = '', fallbackDist = '', fallbackMapId = '') {
+  if (Array.isArray(stages) && stages.length > 0) {
+    return stages
+      .map((s, idx) => ({
+        id: String(s?.id || `stage-${idx + 1}`),
+        date: String(s?.date || '').trim().slice(0, 20),
+        distanceLabel: String(s?.distanceLabel || '').trim().slice(0, 24),
+        mapId: String(s?.mapId || '').trim(),
+      }))
+      .filter((s) => s.mapId);
+  }
+  if (fallbackMapId) {
+    return [
+      {
+        id: 'stage-1',
+        date: String(fallbackDate || '').trim().slice(0, 20),
+        distanceLabel: String(fallbackDist || '').trim().slice(0, 24),
+        mapId: String(fallbackMapId).trim(),
+      },
+    ];
+  }
+  return [];
+}
+
 /**
- * Manages Runs created by ADM, their associated track/map ID, QR invite codes,
- * in-app banner visibility, and user subscriptions (which devices + shown name).
+ * Manages Runs created by ADM, their multi-date/multi-distance stages & maps,
+ * QR invite codes, in-app banner visibility, and user subscriptions.
  */
 export class RunManager {
   constructor({ storeFile, mapManager, db = null }) {
@@ -31,7 +64,7 @@ export class RunManager {
   async init() {
     if (!this.db?.enabled) return;
     const { rows: runRows } = await this.db.query(
-      'SELECT id, name, date, city, distance_label, map_id, invite_code, banner_active, status, is_active, created_at FROM runs ORDER BY created_at ASC'
+      'SELECT id, name, date, city, distance_label, map_id, invite_code, banner_active, status, is_active, stages, created_at FROM runs ORDER BY created_at ASC'
     );
     const { rows: subRows } = await this.db.query(
       'SELECT run_id, user_id, shown_name, bib, color, device_ids, subscribed_at, updated_at FROM run_subscriptions'
@@ -39,6 +72,7 @@ export class RunManager {
     this.runs.clear();
     this.activeRunId = null;
     for (const r of runRows) {
+      const stages = normalizeStages(r.stages, r.date, r.distance_label, r.map_id);
       this.runs.set(r.id, {
         id: r.id,
         name: r.name,
@@ -46,6 +80,7 @@ export class RunManager {
         city: r.city || '',
         distanceLabel: r.distance_label || '',
         mapId: r.map_id,
+        stages,
         inviteCode: r.invite_code,
         bannerActive: Boolean(r.banner_active),
         status: r.status || 'live',
@@ -69,14 +104,15 @@ export class RunManager {
       }
     }
     this._ensureDefaultRun();
+    this.syncActiveByDate();
   }
 
   _persistRun(run) {
     if (this.db?.enabled) {
       this.db.persist(
         'runs.upsert',
-        `INSERT INTO runs (id, name, date, city, distance_label, map_id, invite_code, banner_active, status, is_active, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        `INSERT INTO runs (id, name, date, city, distance_label, map_id, invite_code, banner_active, status, is_active, stages, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)
          ON CONFLICT (id) DO UPDATE SET
            name = EXCLUDED.name,
            date = EXCLUDED.date,
@@ -85,7 +121,8 @@ export class RunManager {
            map_id = EXCLUDED.map_id,
            banner_active = EXCLUDED.banner_active,
            status = EXCLUDED.status,
-           is_active = EXCLUDED.is_active`,
+           is_active = EXCLUDED.is_active,
+           stages = EXCLUDED.stages`,
         [
           run.id,
           run.name,
@@ -97,6 +134,7 @@ export class RunManager {
           Boolean(run.bannerActive),
           run.status || 'live',
           run.id === this.activeRunId,
+          JSON.stringify(run.stages || []),
           run.createdAt,
         ]
       );
@@ -171,23 +209,91 @@ export class RunManager {
     this._persistRun(this.runs.get(id));
   }
 
+  syncActiveByDate() {
+    const today = todayLocalIso();
+    let matchedRun = null;
+    let matchedStages = [];
+
+    for (const run of this.runs.values()) {
+      const stages = normalizeStages(run.stages, run.date, run.distanceLabel, run.mapId);
+      const todayStages = stages.filter((s) => s.date === today);
+      if (todayStages.length > 0) {
+        matchedRun = run;
+        matchedStages = todayStages;
+        break;
+      }
+    }
+
+    if (matchedRun) {
+      const changed = this.activeRunId !== matchedRun.id;
+      this.activeRunId = matchedRun.id;
+      const validMapIds = matchedStages
+        .map((s) => s.mapId)
+        .filter((id) => this.mapManager?.maps?.has(id));
+      if (validMapIds.length > 0) {
+        if (this.mapManager.primaryMapId !== validMapIds[0]) {
+          this.mapManager.setPrimaryMap(validMapIds[0]);
+        }
+        const openSet = new Set(validMapIds);
+        for (const [mId, m] of this.mapManager.maps.entries()) {
+          const shouldOpen = openSet.has(mId);
+          if (Boolean(m.open) !== shouldOpen) {
+            this.mapManager.setMapOpen(mId, shouldOpen);
+          }
+        }
+      }
+      if (changed && this.db?.enabled) {
+        this.db.persist('runs.setActive', 'UPDATE runs SET is_active = (id = $1)', [matchedRun.id]);
+      }
+      return matchedRun.id;
+    }
+
+    if (this.activeRunId !== null) {
+      this.activeRunId = null;
+      if (this.db?.enabled) {
+        this.db.persist('runs.clearActive', 'UPDATE runs SET is_active = FALSE');
+      }
+    }
+    return null;
+  }
+
   _formatRun(run, currentUserId = null) {
-    const map = this.mapManager?.maps?.get(run.mapId) || this.mapManager?.getPrimaryMap();
+    const today = todayLocalIso();
+    const stages = normalizeStages(run.stages, run.date, run.distanceLabel, run.mapId).map((s) => {
+      const m = this.mapManager?.maps?.get(s.mapId);
+      return {
+        ...s,
+        mapName: m?.name || '',
+        totalKm: m ? Number((m.totalMeters / 1000).toFixed(2)) : 0,
+        color: m?.color || '#ff4d00',
+      };
+    });
+    const todayStages = stages.filter((s) => s.date === today);
+    const primaryStage = todayStages[0] || stages[0];
+    const map =
+      (primaryStage?.mapId && this.mapManager?.maps?.get(primaryStage.mapId)) ||
+      this.mapManager?.maps?.get(run.mapId) ||
+      this.mapManager?.getPrimaryMap();
     const subs = Object.values(run.subscriptions || {});
     const mySub = currentUserId ? run.subscriptions?.[currentUserId] || null : null;
+    const isLiveToday = todayStages.length > 0;
+    const uniqueDates = Array.from(new Set(stages.map((s) => s.date).filter(Boolean)));
+    const uniqueDists = Array.from(new Set(stages.map((s) => s.distanceLabel).filter(Boolean)));
+
     return {
       id: run.id,
       name: run.name,
-      date: run.date || '',
+      date: run.date || uniqueDates.join(' · ') || '',
       city: run.city || map?.city || '',
-      distanceLabel: run.distanceLabel || map?.distanceLabel || '',
+      distanceLabel: run.distanceLabel || uniqueDists.join(' · ') || map?.distanceLabel || '',
       totalKm: map ? Number((map.totalMeters / 1000).toFixed(2)) : 0,
       color: map?.color || '#ff4d00',
-      mapId: run.mapId,
+      mapId: primaryStage?.mapId || run.mapId,
+      stages,
       inviteCode: run.inviteCode,
       bannerActive: Boolean(run.bannerActive),
-      status: run.status || 'upcoming',
-      isActiveRun: run.id === this.activeRunId,
+      status: isLiveToday ? 'live' : run.status || 'upcoming',
+      isActiveRun: isLiveToday || run.id === this.activeRunId,
       subscriberCount: subs.length,
       subscribers: subs.map((s) => ({
         userId: s.userId,
@@ -202,12 +308,14 @@ export class RunManager {
   }
 
   listRuns(currentUserId = null) {
+    this.syncActiveByDate();
     return Array.from(this.runs.values())
       .sort((a, b) => b.createdAt - a.createdAt)
       .map((r) => this._formatRun(r, currentUserId));
   }
 
   getRun(runId, currentUserId = null) {
+    this.syncActiveByDate();
     const r = this.runs.get(runId);
     return r ? this._formatRun(r, currentUserId) : null;
   }
@@ -223,36 +331,39 @@ export class RunManager {
     return null;
   }
 
-  createRun({ name, date = '', city = '', distanceLabel = '', mapId, bannerActive = true }) {
+  createRun({ name, date = '', city = '', distanceLabel = '', mapId, stages = [], bannerActive = true }) {
     const cleanName = String(name || '').trim();
     if (!cleanName) throw new Error('Run name is required.');
-    const resolvedMapId = mapId || this.mapManager?.primaryMapId;
-    if (!resolvedMapId || !this.mapManager?.maps?.has(resolvedMapId)) {
-      throw new Error('A valid track/map is required.');
+
+    const normalizedStages = normalizeStages(stages, date, distanceLabel, mapId || this.mapManager?.primaryMapId)
+      .filter((s) => this.mapManager?.maps?.has(s.mapId));
+
+    if (normalizedStages.length === 0) {
+      throw new Error('At least one valid date/distance track is required.');
     }
 
-    const map = this.mapManager.maps.get(resolvedMapId);
+    const firstStage = normalizedStages[0];
+    const map = this.mapManager.maps.get(firstStage.mapId);
+    const uniqueDates = Array.from(new Set(normalizedStages.map((s) => s.date).filter(Boolean)));
+    const uniqueDists = Array.from(new Set(normalizedStages.map((s) => s.distanceLabel).filter(Boolean)));
     const id = `run-${crypto.randomBytes(5).toString('hex')}`;
     const run = {
       id,
       name: cleanName.slice(0, 80),
-      date: String(date || '').trim().slice(0, 40),
+      date: String(date || uniqueDates.join(' · ')).trim().slice(0, 60),
       city: String(city || map.city || '').trim().slice(0, 60),
-      distanceLabel: String(distanceLabel || map.distanceLabel || '').trim().slice(0, 24),
-      mapId: resolvedMapId,
+      distanceLabel: String(distanceLabel || uniqueDists.join(' · ') || map.distanceLabel || '').trim().slice(0, 48),
+      mapId: firstStage.mapId,
+      stages: normalizedStages,
       inviteCode: makeInviteCode(cleanName),
       bannerActive: Boolean(bannerActive),
-      status: 'live',
+      status: 'upcoming',
       createdAt: Date.now(),
       subscriptions: {},
     };
     this.runs.set(id, run);
-    this.activeRunId = id;
-    this.mapManager.setPrimaryMap(resolvedMapId);
-    if (this.db?.enabled) {
-      this.db.persist('runs.clearActive', 'UPDATE runs SET is_active = FALSE');
-    }
     this._persistRun(run);
+    this.syncActiveByDate();
     return this._formatRun(run);
   }
 
