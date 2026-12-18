@@ -140,7 +140,6 @@ export class RunnerStore {
         this.runners.set(runnerId, {
           runnerId,
           name: device.name || device.deviceName || runnerId,
-          bib: device.bib || '',
           color: assignedColor,
           hasLocation: false,
           source: null,
@@ -205,7 +204,6 @@ export class RunnerStore {
       runnerId: r.runnerId,
       deviceName: r.source === 'device-gps' ? 'Mobile GPS' : r.source || 'Mobile Device',
       name: r.name,
-      bib: r.bib || '',
       color: r.color,
       batteryPct: r.batteryPct ?? null,
       batteryStatus: r.batteryStatus ?? null,
@@ -221,7 +219,6 @@ export class RunnerStore {
     const {
       runnerId,
       name,
-      bib = '',
       color,
       lat,
       lon,
@@ -311,7 +308,6 @@ export class RunnerStore {
     const record = {
       runnerId,
       name: name || existing?.name || runnerId,
-      bib: bib || existing?.bib || '',
       color: assignedColor,
       hasLocation: true,
       source,
@@ -381,7 +377,6 @@ export class RunnerStore {
       return {
         runnerId: record.runnerId,
         name: record.name,
-        bib: record.bib,
         color: record.color,
         ...mapMeta,
         hasLocation: false,
@@ -439,7 +434,6 @@ export class RunnerStore {
     return {
       runnerId: record.runnerId,
       name: record.name,
-      bib: record.bib,
       color: record.color,
       ...mapMeta,
       hasLocation: true,

@@ -76,7 +76,7 @@ export class RunManager {
       'SELECT id, name, date, city, distance_label, map_id, invite_code, banner_active, status, is_active, stages, created_at FROM runs ORDER BY created_at ASC'
     );
     const { rows: subRows } = await this.db.query(
-      'SELECT run_id, user_id, shown_name, bib, color, device_ids, stage_ids, subscribed_at, updated_at FROM run_subscriptions'
+      'SELECT run_id, user_id, shown_name, color, device_ids, stage_ids, subscribed_at, updated_at FROM run_subscriptions'
     );
     this.runs.clear();
     this.activeRunId = null;
@@ -113,7 +113,6 @@ export class RunManager {
         run.subscriptions[s.user_id] = {
           userId: s.user_id,
           shownName: s.shown_name,
-          bib: s.bib || '',
           color: s.color || '#ff4d00',
           deviceIds: Array.isArray(s.device_ids) ? s.device_ids : [],
           stageIds: Array.isArray(s.stage_ids) ? s.stage_ids : [],
@@ -314,14 +313,17 @@ export class RunManager {
       status: isLiveToday ? 'live' : run.status || 'upcoming',
       isActiveRun: isLiveToday || run.id === this.activeRunId,
       subscriberCount: subs.length,
-      subscribers: subs.map((s) => ({
-        userId: s.userId,
-        shownName: s.shownName,
-        bib: s.bib || '',
-        color: s.color || '#ff4d00',
-        photoUrl: this.userManager?.users?.get(s.userId)?.photoUrl || '',
-        stageIds: Array.isArray(s.stageIds) ? s.stageIds : [],
-      })),
+      subscribers: subs.map((s) => {
+        const u = this.userManager?.users?.get(s.userId);
+        return {
+          userId: s.userId,
+          shownName: s.shownName,
+          luckyNumber: u?.luckyNumber || '',
+          color: s.color || '#ff4d00',
+          photoUrl: u?.photoUrl || '',
+          stageIds: Array.isArray(s.stageIds) ? s.stageIds : [],
+        };
+      }),
       subscribed: Boolean(mySub),
       mySubscription: mySub ? { ...mySub } : null,
       createdAt: run.createdAt,
@@ -491,12 +493,12 @@ export class RunManager {
 
   /**
    * Subscribe (or update subscription) for a user on a specific run.
-   * Users choose their shown name, optional bib/color, and which of their devices to track.
+   * Users choose their shown name, optional color, distance(s), and device to track.
    */
   subscribeUser(
     runId,
     userId,
-    { shownName, bib = '', color = '#ff4d00', deviceIds = [], stageIds = [] } = {}
+    { shownName, color = '#ff4d00', deviceIds = [], stageIds = [] } = {}
   ) {
     const run = this.runs.get(runId);
     if (!run) throw new Error('Run not found.');
@@ -512,7 +514,6 @@ export class RunManager {
     run.subscriptions[userId] = {
       userId,
       shownName: cleanName.slice(0, 60),
-      bib: String(bib || '').trim().slice(0, 16),
       color: typeof color === 'string' && color.trim() ? color.trim() : '#ff4d00',
       deviceIds: cleanDevices,
       stageIds: cleanStages,
@@ -542,11 +543,10 @@ export class RunManager {
     if (this.db?.enabled) {
       this.db.persist(
         'run_subscriptions.upsert',
-        `INSERT INTO run_subscriptions (run_id, user_id, shown_name, bib, color, device_ids, stage_ids, subscribed_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9)
+        `INSERT INTO run_subscriptions (run_id, user_id, shown_name, color, device_ids, stage_ids, subscribed_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8)
          ON CONFLICT (run_id, user_id) DO UPDATE SET
            shown_name = EXCLUDED.shown_name,
-           bib = EXCLUDED.bib,
            color = EXCLUDED.color,
            device_ids = EXCLUDED.device_ids,
            stage_ids = EXCLUDED.stage_ids,
@@ -555,7 +555,6 @@ export class RunManager {
           runId,
           userId,
           sub.shownName,
-          sub.bib,
           sub.color,
           JSON.stringify(sub.deviceIds),
           JSON.stringify(sub.stageIds),

@@ -320,6 +320,7 @@ const server = http.createServer(async (req, res) => {
         displayName: body.displayName,
         birthDate: body.birthDate,
         photoUrl: body.photoUrl,
+        luckyNumber: body.luckyNumber,
       });
       return sendJson(
         req,
@@ -552,7 +553,6 @@ const server = http.createServer(async (req, res) => {
         deviceId: body.deviceId,
         label: body.label,
         shownName: body.shownName,
-        bib: body.bib,
         color: body.color,
         deviceType: body.deviceType,
         canShareLocation: body.canShareLocation,
@@ -722,7 +722,6 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const run = runManager.subscribeUser(body.runId, user.id, {
         shownName: body.shownName || user.displayName,
-        bib: body.bib,
         color: body.color,
         deviceIds: body.deviceIds,
         stageIds: body.stageIds,
@@ -1062,13 +1061,12 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const pings = Array.isArray(body) ? body : Array.isArray(body.pings) ? body.pings : [body];
       const results = pings.map((p) => {
-        // Enrich with the user's chosen subscription shownName / bib / color if subscribed
+        // Enrich with the user's chosen subscription shownName / color if subscribed
         const subMatch = p?.runnerId ? runManager.findSubscriptionForDevice(p.runnerId) : null;
         if (subMatch) {
           return store.ingestPing({
             ...p,
             name: subMatch.subscription.shownName || p.name,
-            bib: subMatch.subscription.bib || p.bib || '',
             color: subMatch.subscription.color || p.color,
           });
         }

@@ -12,17 +12,18 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL DEFAULT 'user',
   password_hash TEXT,
   photo_url TEXT NOT NULL DEFAULT '',
+  lucky_number TEXT NOT NULL DEFAULT '',
   created_at BIGINT NOT NULL
 );
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS photo_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS lucky_number TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS user_devices (
   device_id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   label TEXT NOT NULL,
   shown_name TEXT NOT NULL,
-  bib TEXT NOT NULL DEFAULT '',
   color TEXT NOT NULL DEFAULT '#ff4d00',
   device_type TEXT NOT NULL DEFAULT 'phone',
   can_share_location BOOLEAN NOT NULL DEFAULT TRUE,
@@ -53,7 +54,6 @@ CREATE TABLE IF NOT EXISTS run_subscriptions (
   run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   shown_name TEXT NOT NULL,
-  bib TEXT NOT NULL DEFAULT '',
   color TEXT NOT NULL DEFAULT '#ff4d00',
   device_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
   stage_ids JSONB NOT NULL DEFAULT '[]'::jsonb,

@@ -45,10 +45,10 @@ export class UserManager {
   async init() {
     if (!this.db?.enabled) return;
     const { rows: userRows } = await this.db.query(
-      'SELECT id, username, display_name, role, password_hash, photo_url, created_at FROM users'
+      'SELECT id, username, display_name, role, password_hash, photo_url, lucky_number, created_at FROM users'
     );
     const { rows: devRows } = await this.db.query(
-      'SELECT device_id, user_id, label, shown_name, bib, color, device_type, can_share_location, created_at FROM user_devices ORDER BY created_at ASC'
+      'SELECT device_id, user_id, label, shown_name, color, device_type, can_share_location, created_at FROM user_devices ORDER BY created_at ASC'
     );
     this.users.clear();
     for (const r of userRows) {
@@ -61,6 +61,7 @@ export class UserManager {
         active: true,
         passwordHash: r.password_hash,
         photoUrl: r.photo_url || '',
+        luckyNumber: r.lucky_number || '',
         devices: [],
         createdAt: Number(r.created_at),
       });
@@ -72,7 +73,6 @@ export class UserManager {
           deviceId: d.device_id,
           label: d.label,
           shownName: d.shown_name,
-          bib: d.bib || '',
           color: d.color || '#ff4d00',
           deviceType: d.device_type || 'phone',
           canShareLocation: d.can_share_location !== false,
@@ -86,15 +86,25 @@ export class UserManager {
     if (this.db?.enabled) {
       this.db.persist(
         'users.upsert',
-        `INSERT INTO users (id, username, display_name, role, password_hash, photo_url, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+        `INSERT INTO users (id, username, display_name, role, password_hash, photo_url, lucky_number, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (id) DO UPDATE SET
            username = EXCLUDED.username,
            display_name = EXCLUDED.display_name,
            role = EXCLUDED.role,
            password_hash = EXCLUDED.password_hash,
-           photo_url = EXCLUDED.photo_url`,
-        [u.id, u.username, u.displayName, u.role, u.passwordHash || null, u.photoUrl || '', u.createdAt]
+           photo_url = EXCLUDED.photo_url,
+           lucky_number = EXCLUDED.lucky_number`,
+        [
+          u.id,
+          u.username,
+          u.displayName,
+          u.role,
+          u.passwordHash || null,
+          u.photoUrl || '',
+          u.luckyNumber || '',
+          u.createdAt,
+        ]
       );
     } else {
       this._save();
@@ -105,12 +115,11 @@ export class UserManager {
     if (this.db?.enabled) {
       this.db.persist(
         'user_devices.upsert',
-        `INSERT INTO user_devices (device_id, user_id, label, shown_name, bib, color, device_type, can_share_location, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        `INSERT INTO user_devices (device_id, user_id, label, shown_name, color, device_type, can_share_location, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (device_id) DO UPDATE SET
            label = EXCLUDED.label,
            shown_name = EXCLUDED.shown_name,
-           bib = EXCLUDED.bib,
            color = EXCLUDED.color,
            device_type = EXCLUDED.device_type,
            can_share_location = EXCLUDED.can_share_location`,
@@ -119,7 +128,6 @@ export class UserManager {
           userId,
           d.label,
           d.shownName,
-          d.bib || '',
           d.color,
           d.deviceType || 'phone',
           d.canShareLocation !== false,
@@ -171,6 +179,7 @@ export class UserManager {
       displayName: u.displayName,
       birthDate: u.birthDate || '',
       photoUrl: u.photoUrl || '',
+      luckyNumber: u.luckyNumber || '',
       role: u.role,
       active: u.active !== false,
       devices: u.devices.map((d) => ({ ...d })),
@@ -267,7 +276,7 @@ export class UserManager {
     return this._toPublicUser(user);
   }
 
-  updateProfile(userId, { displayName, birthDate, photoUrl } = {}) {
+  updateProfile(userId, { displayName, birthDate, photoUrl, luckyNumber } = {}) {
     const user = this.users.get(userId);
     if (!user) throw new Error('User not found.');
     if (displayName !== undefined) {
@@ -290,6 +299,9 @@ export class UserManager {
       }
       user.photoUrl = rawPhoto;
     }
+    if (luckyNumber !== undefined) {
+      user.luckyNumber = String(luckyNumber || '').replace(/\D/g, '').slice(0, 4);
+    }
     this._persistUser(user);
     return this._toPublicUser(user);
   }
@@ -309,7 +321,7 @@ export class UserManager {
     return this._toPublicUser(user);
   }
 
-  addDevice(userId, { deviceId, label, shownName, bib = '', color, deviceType = 'phone', canShareLocation = true } = {}) {
+  addDevice(userId, { deviceId, label, shownName, color, deviceType = 'phone', canShareLocation = true } = {}) {
     const user = this.users.get(userId);
     if (!user) throw new Error('User not found.');
 
@@ -328,7 +340,6 @@ export class UserManager {
     if (existing) {
       existing.label = cleanLabel || existing.label;
       existing.shownName = cleanShown || existing.shownName;
-      existing.bib = String(bib || '').trim().slice(0, 16);
       existing.deviceType = validType;
       existing.canShareLocation = canShare;
       if (color) existing.color = String(color).trim();
@@ -340,7 +351,6 @@ export class UserManager {
       deviceId: id,
       label: cleanLabel || 'My Phone',
       shownName: cleanShown || user.displayName,
-      bib: String(bib || '').trim().slice(0, 16),
       deviceType: validType,
       canShareLocation: canShare,
       color:
@@ -354,7 +364,7 @@ export class UserManager {
     return { ...device };
   }
 
-  updateDevice(userId, deviceId, { label, shownName, bib, color } = {}) {
+  updateDevice(userId, deviceId, { label, shownName, color } = {}) {
     const user = this.users.get(userId);
     if (!user) throw new Error('User not found.');
     const device = user.devices.find((d) => d.deviceId === deviceId);
@@ -365,9 +375,6 @@ export class UserManager {
     }
     if (shownName !== undefined && String(shownName).trim()) {
       device.shownName = String(shownName).trim().slice(0, 60);
-    }
-    if (bib !== undefined) {
-      device.bib = String(bib).trim().slice(0, 16);
     }
     if (color !== undefined && String(color).trim()) {
       device.color = String(color).trim();
